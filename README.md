@@ -1,5 +1,7 @@
 # PairLint 0.1.0
 
+[![PairLint checks](https://github.com/Guinelle/PairLint/actions/workflows/check.yml/badge.svg)](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)
+
 在训练前检查 DPO 偏好数据的格式、重复、偏好反转和训练集与验证集的交叉。离线工具会把有问题的行和可供对照的原始行一起列出来。只读输入文件，不上传数据，不自动删行。
 
 ## 先试一次
@@ -57,7 +59,7 @@ python tools/build_web.py
 
 ### 在 MoonBit 中使用核心库
 
-仓库中的 `browser/browser.mbt` 演示了对 `pairlint/audit` 的调用。每次检查新建一个 `@audit.Audit()`，依次调用 `check.push(row, line=n)` 送入训练行，再用 `check.push(row, line=n, eval=true)` 送入验证行。`check.report()` 返回快照，`report.as_json()` 序列化，`report.failed(strict=true)` 可判断是否应中断训练流程。模块名为本地开发用名，未发布到公共仓库。
+仓库中的 [browser/browser.mbt](browser/browser.mbt) 演示了对 `pairlint/audit` 的调用。每次检查新建一个 `@audit.Audit()`，依次调用 `check.push(row, line=n)` 送入训练行，再用 `check.push(row, line=n, eval=true)` 送入验证行。`check.report()` 返回快照，`report.as_json()` 序列化，`report.failed(strict=true)` 可判断是否应中断训练流程。当前模块名供本地开发使用，尚未在 Mooncakes 发布。
 
 核心使用完整字符串的三元组作为键，记录各集合首次出现的样本及训练提示位置。命令行逐行读文件，唯一提示及回答越多，索引占用越大。限制报告明细不能限制索引内存。先在小规模数据上验证格式和资源用量。
 

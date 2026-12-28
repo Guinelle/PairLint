@@ -1,6 +1,6 @@
 # 本地验证记录
 
-2026-12-28，在 Windows x64 上用同一个 MoonBit 核心分别构建原生程序和浏览器版。以下为本地验证。GitHub Actions 配置在 `.github/workflows/check.yml`，尚无远程运行结果。
+2026-12-28，在 Windows x64 上用同一个 MoonBit 核心分别构建原生程序和浏览器版。以下为本地验证。远程构建和测试状态见 [GitHub Actions](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)。
 
 ## 复现
 
@@ -26,7 +26,7 @@ moon package --list
 - 原生程序通过 61 项测试。覆盖固定样本、随机批次、中文及带空格的路径、输入保护、报告截断、严格模式、编码错误、退出码等。
 - JS 适配层与独立 Python 参考实现做 46 组固定输入、24 组固定种子随机输入的对照。参考实现逐行回看记录，避免复用核心的哈希索引逻辑。两端结果相同。不同测试之间复用了样本，不合并计数。
 - 浏览器另测 1280 和 390 像素宽度。在装有 Python Playwright 及 Chrome 的环境，可运行下方命令，测试示例、文件选择、筛选与报告下载。窄视口属于桌面浏览器模拟。
-- `moon package --list` 仅预览打包文件。模块尚无公开仓库地址，发布前应确认命名空间、补上仓库地址并核对许可。
+- `moon package --list` 仅预览打包文件。发布到 Mooncakes 前应确认命名空间并核对许可。
 
 ~~~powershell
 python tools/ui_test.py --browser "C:\Program Files\Google\Chrome\Application\chrome.exe" --screens ../screens
