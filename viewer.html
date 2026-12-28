@@ -401,6 +401,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   const example = {
     schema_version:1,
     summary:{train_rows:10, eval_rows:4, valid_rows:10, errors:4, warnings:4, truncated:false},
+    counts:Object.fromEntries(Object.keys(rules).map(code => [code, 1])),
     issues:[
       {code:'IDENTICAL_ANSWERS', severity:'error', split:'train', line:3, related:null},
       {code:'EMPTY_FIELD', severity:'error', split:'train', line:5, related:null},
@@ -418,25 +419,58 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       throw new Error('请选择 PairLint v1 的 JSON 报告。可通过 --out report.json 生成。');
     }
     const s = data.summary;
-    const counts = [s.train_rows, s.eval_rows, s.valid_rows, s.errors, s.warnings, s.train_rows + s.eval_rows];
-    if (!counts.every(n => Number.isSafeInteger(n) && n >= 0) || typeof s.truncated !== 'boolean' ||
-        s.valid_rows + s.errors !== s.train_rows + s.eval_rows || s.warnings > s.valid_rows) {
+    const metrics = [s.train_rows, s.eval_rows, s.valid_rows, s.errors, s.warnings, s.train_rows + s.eval_rows];
+    if (!metrics.every(n => Number.isSafeInteger(n) && n >= 0) || typeof s.truncated !== 'boolean' ||
+        s.valid_rows + s.errors !== s.train_rows + s.eval_rows || (s.warnings > 0 && s.warnings >= s.valid_rows)) {
       throw new Error('报告的统计字段有误，请重新生成报告。');
+    }
+    // Counts cover the full scan. A truncated issues list is only a prefix.
+    const known = code => typeof code === 'string' && Object.prototype.hasOwnProperty.call(rules, code);
+    if (!data.counts || typeof data.counts !== 'object' || Array.isArray(data.counts)) {
+      throw new Error('报告缺少有效的规则计数，请重新生成报告。');
+    }
+    const remaining = {error:s.errors, warning:s.warnings};
+    for (const [code,n] of Object.entries(data.counts)) {
+      if (!known(code) || !Number.isSafeInteger(n) || n < 0) {
+        throw new Error('报告含有未知规则或无效计数。');
+      }
+      remaining[rules[code][0]] -= n;
+    }
+    const cross = (data.counts.CROSS_SPLIT_PAIR ?? 0) + (data.counts.SHARED_PROMPT ?? 0);
+    const total = s.errors + s.warnings;
+    if (remaining.error || remaining.warning || cross > s.eval_rows || (cross && !s.train_rows) ||
+        data.issues.length > total || s.truncated !== (data.issues.length < total)) {
+      throw new Error('规则计数、明细与汇总不一致，请检查报告是否完整。');
     }
     const locationOK = x => x && (x.split === 'train' || x.split === 'eval') &&
       Number.isSafeInteger(x.line) && x.line > 0;
-    let errors = 0;
+    const before = (x, y) => x.split === y.split ? x.line < y.line : x.split === 'train';
+    const invalid = {train:new Set(), eval:new Set()};
+    const seen = {train:new Set(), eval:new Set()};
+    const left = {...data.counts};
     for (const [i, x] of data.issues.entries()) {
-      if (!locationOK(x) || typeof x.code !== 'string' ||
-          !Object.prototype.hasOwnProperty.call(rules, x.code) || x.severity !== rules[x.code][0] ||
+      if (!locationOK(x) || !known(x.code) || x.severity !== rules[x.code][0] ||
+          !(left[x.code] > 0) || (i && !before(data.issues[i-1], x)) ||
           (x.severity === 'error' ? x.related !== null : !locationOK(x.related))) {
         throw new Error('第 ' + (i+1) + ' 条诊断的规则或位置信息无效，请核对报告版本。');
       }
-      if (x.severity === 'error') errors++;
+      left[x.code]--;
+      seen[x.split].add(x.line);
+      const r = x.related;
+      if (!r) {
+        invalid[x.split].add(x.line);
+        continue;
+      }
+      if (!before(r,x) || invalid[r.split].has(r.line) ||
+          (x.code === 'DUPLICATE_PAIR' && r.split !== x.split) ||
+          (['CROSS_SPLIT_PAIR','SHARED_PROMPT'].includes(x.code) && (x.split !== 'eval' || r.split !== 'train'))) {
+        throw new Error('第 ' + (i+1) + ' 条诊断的关联位置不符合规则。');
+      }
+      seen[r.split].add(r.line);
     }
-    if (errors > s.errors || data.issues.length - errors > s.warnings ||
-        s.truncated !== (data.issues.length < s.errors + s.warnings)) {
-      throw new Error('明细与汇总计数不一致，请检查报告是否完整。');
+    // Rows count nonblank records, not the largest physical line number.
+    if (seen.train.size > s.train_rows || seen.eval.size > s.eval_rows) {
+      throw new Error('报告中引用的记录数超出对应数据集的行数。');
     }
     return data;
   }
@@ -466,28 +500,14 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   }
   function renderCounts(data) {
     const s = data.summary;
-    const totals = Object.fromEntries(Object.keys(rules).map(code => [code, 0]));
     $('totals').open = false;
     $('totals').hidden = true;
     $('distribution').replaceChildren();
-    for (const x of data.issues) totals[x.code]++;
-    if (s.truncated) {
-      if (!data.counts) return;
-      let errors = 0, warnings = 0;
-      for (const code of Object.keys(rules)) {
-        const n = data.counts[code] ?? 0;
-        if (!Number.isSafeInteger(n) || n < totals[code]) return;
-        totals[code] = n;
-        if (rules[code][0] === 'error') errors += n;
-        else warnings += n;
-      }
-      if (errors !== s.errors || warnings !== s.warnings) return;
-    }
     if (s.errors + s.warnings === 0) return;
     for (const code of Object.keys(rules)) {
       const cell = document.createElement('div'), count = document.createElement('b');
       cell.className = 'row between';
-      count.textContent = fmt(totals[code]);
+      count.textContent = fmt(data.counts[code] ?? 0);
       cell.append(rules[code][1], count);
       $('distribution').append(cell);
     }
@@ -748,13 +768,14 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     if (!f.size) return message('文件为空，请确认报告已生成完毕。');
     text('live','正在读取报告');
     try {
-      const raw = await f.text();
+      const raw = await readInput(f);
       if (seq !== reading) return;
       const data = JSON.parse(raw.replace(/^\uFEFF/,''));
       show(data, f.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '�'));
     } catch (err) {
       if (seq !== reading) return;
       if (err instanceof SyntaxError) message('无法解析 JSON。请打开 UTF-8 报告文件，原始 JSONL 需先用 PairLint 检查。');
+      else if (err instanceof TypeError) message('报告编码无效，请选择 UTF-8 格式的 JSON 文件。');
       else if (err.constructor === Error) message(err.message);
       else message('无法打开这份报告，请检查文件的读取权限和内容。');
     } finally {

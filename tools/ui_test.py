@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from copy import deepcopy
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -12,6 +13,58 @@ p.add_argument('--screens', type=Path)
 args = p.parse_args()
 examples = root / 'examples'
 expected = json.loads((examples/'report.json').read_text('utf-8'))
+
+def test_imports(page):
+    """Exercise the file picker and rejection flow without persisting fixtures."""
+    def load(report):
+        raw = report if isinstance(report, bytes) else json.dumps(report).encode()
+        page.set_input_files('#file', {'name':'result.json', 'mimeType':'application/json', 'buffer':raw})
+
+    def rejected(report):
+        load(report)
+        page.wait_for_selector('#error')
+        assert not page.is_visible('#report')
+        page.click('#dismiss')
+
+    empty = dict(schema_version=1, summary=dict(train_rows=0, eval_rows=0, valid_rows=0,
+                 errors=0, warnings=0, truncated=False), counts={}, issues=[])
+    load(empty)
+    page.wait_for_selector('#empty')
+    assert '没有可检查的记录' in page.inner_text('#empty')
+    page.click('#close')
+    # A claimed pass cannot contain hidden findings or an invalid UTF-8 byte.
+    rejected(dict(empty, counts={'INVALID_JSON':1}))
+    rejected(dict(empty, counts=None))
+    rejected(dict(empty, counts={'UNKNOWN_RULE':0}))
+    rejected(json.dumps(dict(empty, note='bad-byte')).encode().replace(b'bad-byte', b'\xff'))
+    for limit in [0, 2]:
+        short = deepcopy(expected)
+        short['summary']['truncated'] = True
+        short['issues'] = short['issues'][:limit]
+        load(short)
+        page.wait_for_selector('#limited')
+        assert page.is_visible('#totals') and page.text_content('#errors') == '4'
+        page.click('#close')
+        rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':5}))
+        if limit:
+            rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':4}))
+    # Empty physical lines make the largest line number exceed the row count.
+    sparse = deepcopy(expected)
+    sparse['issues'][-1]['line'] = 100
+    load(sparse)
+    page.wait_for_selector('#report')
+    page.click('#close')
+    for index, patch in [
+        (0, {'related':{'split':'train','line':3}}),  # self reference
+        (0, {'related':{'split':'train','line':4}}),  # future reference
+        (1, {'line':3}),                                # repeated location
+        (6, {'related':{'split':'train','line':5}}),  # error row cannot be a source
+        (7, {'related':{'split':'eval','line':1}}),   # wrong split
+    ]:
+        invalid = deepcopy(expected)
+        invalid['issues'][index].update(patch)
+        rejected(invalid)
+    rejected(dict(expected, summary=dict(expected['summary'], train_rows=7, eval_rows=4)))
 
 with sync_playwright() as api:
     with api.chromium.launch(executable_path=args.browser, headless=True) as browser:
@@ -47,6 +100,7 @@ with sync_playwright() as api:
             page.wait_for_selector('#report')
             assert page.locator('#download').is_hidden()
             page.click('#close')
+            test_imports(page)
             page.click('#demo')
             page.wait_for_selector('#report')
             assert page.text_content('#valid') == '7'
