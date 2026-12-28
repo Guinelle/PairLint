@@ -1,0 +1,11 @@
+import {
+  "pairlint/audit",
+}
+
+supported_targets = "-all+js"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "js": { "format": "cjs" } },
+)
