@@ -1,0 +1,55 @@
+// Generated file, DON'T EDIT IT
+package "pairlint/audit"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Audit
+pub fn Audit::Audit(limit? : Int32) -> Self
+pub fn Audit::push(Self, String, line~ : Int32, eval? : Bool) -> Unit
+pub fn Audit::report(Self) -> Report
+
+pub struct Issue {
+  code : String
+  severity : String
+  split : String
+  line : Int32
+  related : Location?
+}
+pub impl @json.ToJson for Issue
+
+#derive(@json.ToJson)
+pub struct Location {
+  split : String
+  line : Int32
+}
+
+#derive(@json.ToJson)
+pub struct Report {
+  schema_version : Int32
+  summary : Summary
+  issues : Array[Issue]
+  counts : Map[String, Int32]
+}
+pub fn Report::as_json(Self) -> String
+pub fn Report::failed(Self, strict? : Bool) -> Bool
+
+#derive(@json.ToJson)
+pub struct Summary {
+  train_rows : Int32
+  eval_rows : Int32
+  valid_rows : Int32
+  errors : Int32
+  warnings : Int32
+  truncated : Bool
+}
+
+// Type aliases
+
+// Traits

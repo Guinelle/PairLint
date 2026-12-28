@@ -4,9 +4,12 @@ import {
   "moonbitlang/core/async/stdio",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
-  "moonbitlang/core/encoding/utf8",
 }
 
 supported_targets = "-all+native"
-options("allow-experimental-packages": true)
+
+options(
+  "allow-experimental-packages": true,
+)
+
 pkgtype(kind: "executable")

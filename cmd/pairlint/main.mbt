@@ -1,0 +1,173 @@
+///|
+let usage =
+  #|PairLint 0.1.0  |  Offline DPO preference data checks
+  #|
+  #|pairlint check TRAIN.jsonl [--eval EVAL.jsonl] [--strict] [--limit N]
+  #|               [--json] [--out NEW_REPORT.json]
+  #|
+  #|Reads UTF-8 lines with string fields prompt, chosen and rejected.
+  #|--eval FILE   compare validation pairs with the training split
+  #|--strict      warnings also fail the check
+  #|--limit N     retain first N details (default 1000, 0 = summary only)
+  #|--json        print JSON to stdout instead of text
+  #|--out FILE    create a new JSON report, never replace an existing file
+  #|
+  #|Exit 0 = passed, 1 = findings, 2 = argument, encoding or I/O error.
+  #|No uploads, no changes to the input files.
+  #|
+
+///|
+priv struct Options {
+  train : String
+  eval : String?
+  out : String?
+  strict : Bool
+  json : Bool
+  limit : Int32
+}
+
+///|
+fn options(args : ArrayView[String]) -> Options? {
+  guard args is ["check", train, .. rest] else { return None }
+  if train.has_prefix("-") || train.is_empty() {
+    return None
+  }
+  let mut eval = None
+  let mut out = None
+  let mut json = false
+  let mut strict = false
+  let mut limit : Int32? = None
+  for tail = rest {
+    match tail {
+      [] => break
+      ["--eval", path, .. next] if eval is None &&
+        !path.has_prefix("-") &&
+        !path.is_empty() => {
+        eval = Some(path)
+        continue next
+      }
+      ["--out", path, .. next] if out is None &&
+        !path.has_prefix("-") &&
+        !path.is_empty() => {
+        out = Some(path)
+        continue next
+      }
+      ["--strict", .. next] if !strict => {
+        strict = true
+        continue next
+      }
+      ["--json", .. next] if !json => {
+        json = true
+        continue next
+      }
+      ["--limit", raw, .. next] if limit is None => {
+        if raw.is_empty() || !raw.trim(chars="0123456789").is_empty() {
+          return None
+        }
+        let n = @string.parse_int(raw, radix=10) catch { _ => return None }
+        if n < 0 {
+          return None
+        }
+        limit = Some(n)
+        continue next
+      }
+      _ => return None
+    }
+  }
+  Some({ train, eval, out, strict, json, limit: limit.unwrap_or(1000), })
+}
+
+///|
+async fn scan(scanner : @audit.Audit, path : String, eval~ : Bool) -> Unit {
+  let file = @fs.open(path, mode=ReadOnly)
+  defer file.close()
+  let mut n = 0
+  while file.text.read_line() is Some(text) {
+    n += 1
+    scanner.push(text, line=n, eval~)
+  }
+}
+
+///|
+fn render(report : @audit.Report, strict : Bool) -> String {
+  let s = report.summary
+  let buf = StringBuilder()
+  let status = if report.failed(strict~) { "FAIL" } else { "PASS" }
+  buf.write_string(
+    "PairLint  \{status}  |  train \{s.train_rows}  eval \{s.eval_rows}  valid \{s.valid_rows}\n",
+  )
+  buf.write_string("\{s.errors} error(s)  \{s.warnings} warning(s)\n")
+  for i in report.issues {
+    buf.write_string("\{i.severity}  \{i.code}  \{i.split}:\{i.line}")
+    if i.related is Some(r) {
+      buf.write_string("  <->  \{r.split}:\{r.line}")
+    }
+    buf.write_string("\n")
+  }
+  if s.truncated {
+    buf.write_string("Details limited. Counts include every nonblank record.\n")
+  }
+  buf.to_string()
+}
+
+///|
+async fn stop(message : String) -> Unit {
+  @stdio.stderr.text.write("pairlint: " + message + "\n")
+  @env.exit(2)
+}
+
+///|
+async fn main {
+  let args = @env.args()[1:]
+  if args is ["--help"] || args is ["-h"] || args is ["check", "--help"] {
+    @stdio.stdout.text.write(usage)
+    return
+  }
+  if args is ["--version"] {
+    @stdio.stdout.text.write("pairlint 0.1.0\n")
+    return
+  }
+  guard options(args) is Some(opt) else {
+    stop("invalid arguments\n" + usage)
+    return
+  }
+  let scanner = @audit.Audit(limit=opt.limit)
+  scan(scanner, opt.train, eval=false) catch {
+    _ => {
+      stop("cannot read train input as UTF-8")
+      return
+    }
+  }
+  if opt.eval is Some(path) {
+    scan(scanner, path, eval=true) catch {
+      _ => {
+        stop("cannot read eval input as UTF-8")
+        return
+      }
+    }
+  }
+  let report = scanner.report()
+  let raw = if opt.json || opt.out is Some(_) {
+    report.as_json() + "\n"
+  } else {
+    ""
+  }
+  if opt.out is Some(path) {
+    @fs.write_text(path, raw, create_mode=CreateNew, permission=0o600) catch {
+      _ => {
+        stop("cannot create report; choose a new writable path")
+        return
+      }
+    }
+  }
+  @stdio.stdout.text.write(
+    if opt.json {
+      raw
+    } else {
+      render(report, opt.strict)
+    },
+  )
+  if report.failed(strict=opt.strict) {
+    @env.exit(1)
+  }
+}

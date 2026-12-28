@@ -1,0 +1,3 @@
+{"prompt":"写一句问候语","chosen":"早上好！","rejected":"再见。"}
+{"prompt":"Print 1 in Python","chosen":"print(1)","rejected":"print(2)"}
+{"prompt":"Split the words into two lines","chosen":"one\ntwo","rejected":"onetwo"}

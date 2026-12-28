@@ -1,0 +1,8 @@
+{"prompt":"北京所在的国家？","chosen":"中国","rejected":"法国"}
+{"prompt":"二加二等于几？","chosen":"4","rejected":"3"}
+{"prompt":"北京所在的国家？","chosen":"法国","rejected":"中国"}
+{"prompt":"二加二等于几？","chosen":"4","rejected":"3","source":"second_batch"}
+{"prompt":"如何问好？","chosen":"你好","rejected":"你好"}
+{"prompt":"One blank answer","chosen":"yes","rejected":"  "}
+{"prompt":"缺字段","chosen":"未提供次选"}
+{"prompt":"这是一条故意损坏的记录"
