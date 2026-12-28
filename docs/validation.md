@@ -4,6 +4,8 @@
 
 ## 复现
 
+持续集成在 Windows 与 Ubuntu 上分别检查原生 CLI 和 JavaScript 引擎。Ubuntu 任务还会启动无头 Chrome，在页面断网的条件下验证示例、导入、筛选和下载流程。各平台独立运行，便于识别路径或编码差异。
+
 先在项目根目录运行以下命令。Python 独立对照与计时脚本都只需标准库，JS 相关测试还需 Node.js。
 
 ~~~powershell

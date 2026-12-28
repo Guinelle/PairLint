@@ -4,7 +4,15 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            cli: _build/native/release/build/cmd/pairlint/pairlint.exe
+          - os: ubuntu-latest
+            cli: _build/native/release/build/cmd/pairlint/pairlint
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
@@ -17,6 +25,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Set up the official Windows SDK in the temporary runner
+        if: runner.os == 'Windows'
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = Join-Path $env:RUNNER_TEMP 'pairlint-sdk'
@@ -40,6 +49,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           moon bundle --warn-list -a --target js
           Pop-Location
+      - name: Install the official Linux SDK and build the native and JS libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --retry 3 -fsSL https://cli.moonbitlang.com/install/unix.sh -o "$RUNNER_TEMP/moonbit-install.sh"
+          bash "$RUNNER_TEMP/moonbit-install.sh"
+          export MOON_HOME="$HOME/.moon"
+          export PATH="$MOON_HOME/bin:$PATH"
+          echo "$MOON_HOME/bin" >> "$GITHUB_PATH"
+          echo "MOON_HOME=$MOON_HOME" >> "$GITHUB_ENV"
+          moon version --all
+          cd "$MOON_HOME/lib/core"
+          moon bundle --warn-list -a --target native
+          moon bundle --warn-list -a --target js
       - run: moon fmt --check
       - run: moon check --target native --deny-warn
       - run: moon check --target js --deny-warn
@@ -48,6 +72,13 @@ jobs:
       - run: moon build --target native --release
       - run: moon build --target js --release
       - run: python tools/build_web.py
-      - run: python tools/oracle_test.py _build/native/release/build/cmd/pairlint/pairlint.exe
+      - run: python tools/oracle_test.py ${{ matrix.cli }}
       - run: python tools/web_parity.py
+      - name: Exercise both responsive layouts in a network-disabled Chrome page
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check playwright==1.66.1
+          python tools/ui_test.py --browser "$(command -v google-chrome)"
       - run: moon package --list
