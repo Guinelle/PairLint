@@ -7,21 +7,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            cli: _build/native/release/build/cmd/pairlint/pairlint.exe
-          - os: ubuntu-latest
-            cli: _build/native/release/build/cmd/pairlint/pairlint
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Set up the official Windows SDK in the temporary runner
@@ -72,7 +68,8 @@ jobs:
       - run: moon build --target native --release
       - run: moon build --target js --release
       - run: python tools/build_web.py
-      - run: python tools/oracle_test.py ${{ matrix.cli }}
+      # MoonBit's native output is named pairlint.exe even on Linux.
+      - run: python tools/oracle_test.py _build/native/release/build/cmd/pairlint/pairlint.exe
       - run: python tools/web_parity.py
       - name: Exercise both responsive layouts in a network-disabled Chrome page
         if: runner.os == 'Linux'
