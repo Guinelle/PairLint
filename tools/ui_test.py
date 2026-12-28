@@ -49,6 +49,8 @@ with sync_playwright() as api:
             page.click('#close')
             page.click('#demo')
             page.wait_for_selector('#report')
+            assert page.text_content('#valid') == '7'
+            assert page.is_visible('#download')
             page.click('#close')
             page.set_input_files('#trainFile', examples/'clean.jsonl')
             if page.is_visible('#evalClear'):

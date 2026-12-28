@@ -1,0 +1,53 @@
+name: PairLint checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up the official Windows SDK in the temporary runner
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'pairlint-sdk'
+          $base = 'https://cli.moonbitlang.com'
+          $zip = "$base/binaries/latest/moonbit-windows-x86_64.zip"
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          Push-Location $dir
+          Invoke-WebRequest -Uri $zip -OutFile mb.zip
+          Invoke-WebRequest -Uri "$zip.sha256" -OutFile checksum.txt
+          if ((Get-FileHash -LiteralPath mb.zip).Hash -ne (Get-Content checksum.txt -Raw).Split(' ')[0]) { throw 'Archive checksum mismatch' }
+          Invoke-WebRequest -Uri "$base/cores/core-latest.zip" -OutFile core.zip
+          tar.exe -xf mb.zip
+          tar.exe -xf core.zip -C lib
+          $env:Path = "$dir\bin;$env:Path"
+          "$dir\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          "MOON_HOME=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $env:MOON_HOME=$dir
+          Set-Location lib/core
+          moon version --all
+          moon bundle --warn-list -a --target native
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          moon bundle --warn-list -a --target js
+          Pop-Location
+      - run: moon fmt --check
+      - run: moon check --target native --deny-warn
+      - run: moon check --target js --deny-warn
+      - run: moon test --target native
+      - run: moon test --target js
+      - run: moon build --target native --release
+      - run: moon build --target js --release
+      - run: python tools/build_web.py
+      - run: python tools/oracle_test.py _build/native/release/build/cmd/pairlint/pairlint.exe
+      - run: python tools/web_parity.py
+      - run: moon package --list

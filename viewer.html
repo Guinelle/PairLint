@@ -770,7 +770,11 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   $('demo').onclick = () => {
     reading++;
     text('live', '');
-    show(example, '示例报告 · 合成数据');
+    if (local && window.pairlintDemo) {
+      show(JSON.parse(window.pairlintDemo()), '示例报告 · 合成数据', true);
+    } else {
+      show(example, '示例报告 · 合成数据');
+    }
   };
   $('close').onclick = () => {
     reading++;
