@@ -2,10 +2,11 @@
 let usage =
   #|PairLint 0.1.0  |  Offline DPO preference data checks
   #|
-  #|pairlint check TRAIN.jsonl [--eval EVAL.jsonl] [--strict] [--limit N]
+  #|pairlint check TRAIN [--eval EVAL] [--strict] [--limit N]
   #|               [--json] [--out NEW_REPORT.json]
   #|
   #|Reads UTF-8 lines with string fields prompt, chosen and rejected.
+  #|Use a JSONL path or - for standard input. Only one split can read stdin.
   #|--eval FILE   compare validation pairs with the training split
   #|--strict      warnings also fail the check
   #|--limit N     retain first N details (default 1000, 0 = summary only)
@@ -27,9 +28,14 @@ priv struct Options {
 }
 
 ///|
+fn valid_input(path : String) -> Bool {
+  path == "-" || (!path.is_empty() && !path.has_prefix("-"))
+}
+
+///|
 fn options(args : ArrayView[String]) -> Options? {
   guard args is ["check", train, .. rest] else { return None }
-  if train.has_prefix("-") || train.is_empty() {
+  if !valid_input(train) {
     return None
   }
   let mut eval = None
@@ -41,8 +47,8 @@ fn options(args : ArrayView[String]) -> Options? {
     match tail {
       [] => break
       ["--eval", path, .. next] if eval is None &&
-        !path.has_prefix("-") &&
-        !path.is_empty() => {
+        valid_input(path) &&
+        !(path == "-" && train == "-") => {
         eval = Some(path)
         continue next
       }
@@ -79,10 +85,19 @@ fn options(args : ArrayView[String]) -> Options? {
 
 ///|
 async fn scan(scanner : @audit.Audit, path : String, eval~ : Bool) -> Unit {
-  let file = @fs.open(path, mode=ReadOnly)
-  defer file.close()
+  let file = if path == "-" {
+    None
+  } else {
+    Some(@fs.open(path, mode=ReadOnly))
+  }
+  defer (if file is Some(f) { f.close() })
   let mut n = 0
-  while file.text.read_line() is Some(text) {
+  while true {
+    let line = match file {
+      Some(f) => f.text.read_line()
+      None => @stdio.stdin.text.read_line()
+    }
+    guard line is Some(text) else { break }
     n += 1
     scanner.push(text, line=n, eval~)
   }

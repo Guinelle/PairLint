@@ -194,9 +194,10 @@ class NativeTests(unittest.TestCase):
         self.evaluation = self.root / "private-eval-验证 样本.jsonl"
         self.output = self.root / "检查 结果.json"
 
-    def invoke(self, *args, status):
+    def invoke(self, *args, status, pipe=None):
         result = subprocess.run([self.exe, "check", *args], cwd=self.root,
-                                capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+                                capture_output=True, input=pipe, timeout=30,
+                                stdin=subprocess.DEVNULL if pipe is None else None)
         self.assertEqual(result.returncode, status,
                          f"{args!r} stdout={result.stdout[:500]!r} stderr={result.stderr[:500]!r}")
         return result.stdout
@@ -267,6 +268,31 @@ class NativeTests(unittest.TestCase):
     def test_invalid_utf8(self):
         self.train.write_bytes(row().encode() + b"\n\xff\n")
         self.invoke(self.train.name, "--json", status=2)
+
+    def test_pipe_either_split_matches_files(self):
+        first = row("中文 🦉" * 10000, "首选", "次选")
+        train = "\ufeff" + first + "\r\n\r\n" + row("第二条")
+        evaluation = lines("", first, row("第二条", "B", "A"))
+        expected = self.check_data(train, evaluation, strict=True)
+        for args, data in [(("-", "--eval", self.evaluation.name), train),
+                           ((self.train.name, "--eval", "-"), evaluation)]:
+            with self.subTest(args=args):
+                actual = self.invoke(*args, "--strict", "--json", status=1, pipe=data.encode())
+                self.assertEqual(json.loads(actual), json.loads(expected))
+
+    def test_pipe_empty_and_bad_records(self):
+        for train, status in [("", 0), (lines(row(), "", "{"), 1)]:
+            output = self.invoke("-", "--json", status=status, pipe=train.encode())
+            self.compare_report(reference(train), json.loads(output))
+
+    def test_pipe_rejects_invalid_utf8_without_saving(self):
+        self.invoke("-", "--out", self.output.name, status=2, pipe=b"\xff\n")
+        self.assertFalse(self.output.exists())
+
+    def test_pipe_cannot_be_reused_or_used_for_output(self):
+        self.invoke("-", "--eval", "-", status=2, pipe=b"")
+        self.invoke("-", "--out", "-", status=2, pipe=b"")
+        self.assertFalse((self.root / "-").exists())
 
     def test_zero_limit(self):
         self.check_data(lines(row(), row(), "{"), row(), limit=0)
