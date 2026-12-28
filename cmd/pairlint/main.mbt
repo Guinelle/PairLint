@@ -2,13 +2,15 @@
 let usage =
   #|PairLint 0.1.0  |  Offline DPO preference data checks
   #|
-  #|pairlint check TRAIN [--eval EVAL] [--strict] [--limit N]
+  #|pairlint check TRAIN [--eval EVAL] [--strict | --fail-on CODE ...] [--limit N]
   #|               [--json] [--out NEW_REPORT.json]
   #|
   #|Reads UTF-8 lines with string fields prompt, chosen and rejected.
   #|Use a JSONL path or - for standard input. Only one split can read stdin.
   #|--eval FILE   compare validation pairs with the training split
   #|--strict      warnings also fail the check
+  #|--fail-on CODE  also fail on this warning (repeat for multiple codes)
+  #|              DUPLICATE_PAIR, CROSS_SPLIT_PAIR, REVERSED_PAIR, SHARED_PROMPT
   #|--limit N     retain first N details (default 1000, 0 = summary only)
   #|--json        print JSON to stdout instead of text
   #|--out FILE    create a new JSON report, never replace an existing file
@@ -23,6 +25,7 @@ priv struct Options {
   eval : String?
   out : String?
   strict : Bool
+  fail_on : Array[String]
   json : Bool
   limit : Int32
 }
@@ -42,6 +45,7 @@ fn options(args : ArrayView[String]) -> Options? {
   let mut out = None
   let mut json = false
   let mut strict = false
+  let fail_on : Array[String] = []
   let mut limit : Int32? = None
   for tail = rest {
     match tail {
@@ -58,8 +62,18 @@ fn options(args : ArrayView[String]) -> Options? {
         out = Some(path)
         continue next
       }
-      ["--strict", .. next] if !strict => {
+      ["--strict", .. next] if !strict && fail_on.is_empty() => {
         strict = true
+        continue next
+      }
+      ["--fail-on", code, .. next] if !strict => {
+        match code {
+          "DUPLICATE_PAIR"
+          | "CROSS_SPLIT_PAIR"
+          | "REVERSED_PAIR"
+          | "SHARED_PROMPT" => fail_on.push(code)
+          _ => return None
+        }
         continue next
       }
       ["--json", .. next] if !json => {
@@ -80,7 +94,15 @@ fn options(args : ArrayView[String]) -> Options? {
       _ => return None
     }
   }
-  Some({ train, eval, out, strict, json, limit: limit.unwrap_or(1000), })
+  Some({
+    train,
+    eval,
+    out,
+    strict,
+    fail_on,
+    json,
+    limit: limit.unwrap_or(1000),
+  })
 }
 
 ///|
@@ -104,10 +126,10 @@ async fn scan(scanner : @audit.Audit, path : String, eval~ : Bool) -> Unit {
 }
 
 ///|
-fn render(report : @audit.Report, strict : Bool) -> String {
+fn render(report : @audit.Report, failed : Bool) -> String {
   let s = report.summary
   let buf = StringBuilder()
-  let status = if report.failed(strict~) { "FAIL" } else { "PASS" }
+  let status = if failed { "FAIL" } else { "PASS" }
   buf.write_string(
     "PairLint  \{status}  |  train \{s.train_rows}  eval \{s.eval_rows}  valid \{s.valid_rows}\n",
   )
@@ -162,6 +184,9 @@ async fn main {
     }
   }
   let report = scanner.report()
+  // The retained issues may be empty. Only full-scan totals can drive a gate.
+  let failed = report.failed(strict=opt.strict) ||
+    opt.fail_on.any(fn(code) { report.counts.get_or_default(code, 0) > 0 })
   let raw = if opt.json || opt.out is Some(_) {
     report.as_json() + "\n"
   } else {
@@ -175,14 +200,8 @@ async fn main {
       }
     }
   }
-  @stdio.stdout.text.write(
-    if opt.json {
-      raw
-    } else {
-      render(report, opt.strict)
-    },
-  )
-  if report.failed(strict=opt.strict) {
+  @stdio.stdout.text.write(if opt.json { raw } else { render(report, failed) })
+  if failed {
     @env.exit(1)
   }
 }

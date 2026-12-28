@@ -26,11 +26,20 @@ $LASTEXITCODE
 | --- | --- |
 | `--eval FILE` | 在训练集之后检查验证集 |
 | `--strict` | 发现警告也返回 1 |
+| `--fail-on CODE` | 仅对指定的警告返回 1，可重复使用，不与 `--strict` 混用。错误始终返回 1 |
 | `--limit N` | 最多保留前 N 条明细，默认 1000。0 仅保留汇总。统计与退出码不受影响 |
 | `--json` | 标准输出使用 JSON，方便自动化 |
 | `--out FILE` | 另外新建一份 JSON 报告 |
 
-退出码 0 表示检查通过，普通模式允许警告。1 表示发现错误或严格模式下的警告。2 表示用法、编码或读写失败，此时应先解决运行问题。
+退出码 0 表示检查通过，普通模式允许警告。1 表示发现错误或命中指定的警告策略。2 表示用法、编码或读写失败，此时应先解决运行问题。
+
+例如，评测可以有意复用同一问题，但不应泄漏完整的训练答案对。下列命令只对跨集合完全重复、偏好反转和所有错误中止流程，保留其他警告供复核。
+
+~~~powershell
+.\pairlint.exe check train.jsonl --eval eval.jsonl --fail-on CROSS_SPLIT_PAIR --fail-on REVERSED_PAIR --json
+~~~
+
+还可选择 `DUPLICATE_PAIR` 和 `SHARED_PROMPT`。策略按全量计数判断，即使 `--limit 0` 也生效，不改变报告内容。上游程序可以通过[标准输入](docs/pipes.md)提供 JSONL，已有结构化数据的 MoonBit 调用方可直接[传入偏好对](docs/typed-input.md)。
 
 ## 数据约定
 

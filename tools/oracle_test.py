@@ -262,6 +262,34 @@ class NativeTests(unittest.TestCase):
     def test_strict_clean(self):
         self.check_data(row(), row("q"), strict=True)
 
+    def test_block_only_selected_warnings(self):
+        self.train.write_bytes(row().encode())
+        self.evaluation.write_bytes(row(a="Other").encode())
+        paths = (self.train.name, "--eval", self.evaluation.name)
+        self.assertIn(b"PASS", self.invoke(*paths, "--fail-on", CROSS, status=0))
+        self.assertIn(b"FAIL", self.invoke(*paths, "--fail-on", SHARED, status=1))
+        self.evaluation.write_bytes(row().encode())
+        self.assertIn(b"FAIL", self.invoke(*paths, "--fail-on", CROSS, status=1))
+
+    def test_policy_ignores_detail_cap_and_preserves_json(self):
+        self.train.write_bytes(lines(row(), row(), row(a="B", b="A")).encode())
+        for limit in ("0", "1", "2"):
+            args = (self.train.name, "--json", "--limit", limit)
+            output = self.invoke(*args, status=0)
+            self.assertEqual(output, self.invoke(*args, "--fail-on", SHARED,
+                                                 "--fail-on", REVERSE, status=1))
+            self.assertEqual(output, self.invoke(*args, "--fail-on", DUP, status=1))
+
+    def test_policy_never_disables_errors(self):
+        self.train.write_bytes(b"{")
+        self.invoke(self.train.name, "--fail-on", CROSS, status=1)
+
+    def test_policy_misconfiguration_is_not_silent(self):
+        self.train.write_bytes(row().encode())
+        for args in (("--fail-on",), ("--fail-on", "typo"),
+                     ("--fail-on", CROSS, "--strict"), ("--strict", "--fail-on", DUP)):
+            self.invoke(self.train.name, *args, status=2)
+
     def test_empty_inputs(self):
         self.check_data("", "")
 
