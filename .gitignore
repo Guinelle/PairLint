@@ -1,0 +1,14 @@
+_build/
+target/
+.mooncakes/
+.moon/
+.DS_Store
+__pycache__/
+*.pyc
+reports/
+bench-tmp/
+*.exe
+*.pdb
+*.tmp
+data/
+*.local.jsonl
