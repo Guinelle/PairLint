@@ -166,6 +166,51 @@ fn Audit::compare_pair(
 }
 
 ///|
+fn Audit::begin_row(self : Audit, line : Int32, eval : Bool) -> Location {
+  if eval {
+    self.eval_rows += 1
+    { split: "eval", line, }
+  } else {
+    self.train_rows += 1
+    { split: "train", line, }
+  }
+}
+
+///|
+fn Audit::check_fields(
+  self : Audit,
+  pos : Location,
+  prompt : String,
+  chosen : String,
+  rejected : String,
+) -> Unit {
+  if prompt.trim().is_empty() ||
+    chosen.trim().is_empty() ||
+    rejected.trim().is_empty() {
+    self.record(pos, "EMPTY_FIELD", None)
+  } else if chosen == rejected {
+    self.record(pos, "IDENTICAL_ANSWERS", None)
+  } else {
+    self.compare_pair(pos, prompt, chosen, rejected)
+  }
+}
+
+///|
+/// Check an already decoded preference pair without a JSON round trip.
+/// Supply a one-based source position within its split, as with push.
+/// An empty field counts as an invalid record, never as a skipped line.
+pub fn Audit::push_pair(
+  self : Audit,
+  prompt~ : String,
+  chosen~ : String,
+  rejected~ : String,
+  line~ : Int32,
+  eval~ : Bool = false,
+) -> Unit {
+  self.check_fields(self.begin_row(line, eval), prompt, chosen, rejected)
+}
+
+///|
 /// Accept one decoded physical line. Only an initial file BOM may be stripped.
 /// Skip whitespace-only lines without renumbering later diagnostics.
 pub fn Audit::push(
@@ -182,14 +227,7 @@ pub fn Audit::push(
   if row.trim().is_empty() {
     return
   }
-  let split = if eval {
-    self.eval_rows += 1
-    "eval"
-  } else {
-    self.train_rows += 1
-    "train"
-  }
-  let pos : Location = { split, line, }
+  let pos = self.begin_row(line, eval)
   let value = @json.parse(row, reject_duplicate_keys=true) catch {
     _ => {
       self.record(pos, "INVALID_JSON", None)
@@ -198,13 +236,7 @@ pub fn Audit::push(
   }
   match value {
     { "prompt": String(p), "chosen": String(a), "rejected": String(b), .. } =>
-      if p.trim().is_empty() || a.trim().is_empty() || b.trim().is_empty() {
-        self.record(pos, "EMPTY_FIELD", None)
-      } else if a == b {
-        self.record(pos, "IDENTICAL_ANSWERS", None)
-      } else {
-        self.compare_pair(pos, p, a, b)
-      }
+      self.check_fields(pos, p, a, b)
     _ => self.record(pos, "INVALID_RECORD", None)
   }
 }

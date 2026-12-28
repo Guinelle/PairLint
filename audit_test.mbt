@@ -115,3 +115,49 @@ test "eligibility for strict mode is independent of retained details" {
   assert_eq(r.summary.errors, 1)
   assert_true(r.failed())
 }
+
+///|
+test "structured input and decoded JSONL yield the same complete report" {
+  let raw = @audit.Audit()
+  let decoded = @audit.Audit()
+  raw.push(first, line=1)
+  raw.push(reverse, line=4)
+  raw.push("{\"prompt\":\"空\",\"chosen\":\"\\t\",\"rejected\":\"b\"}", line=5)
+  raw.push("{\"prompt\":\"同\",\"chosen\":\"x\",\"rejected\":\"x\"}", line=6)
+  raw.push(first, line=2, eval=true)
+  raw.push(other, line=3, eval=true)
+  raw.push(other, line=4, eval=true)
+  decoded.push_pair(prompt="题", chosen="a", rejected="b", line=1)
+  decoded.push_pair(prompt="题", chosen="b", rejected="a", line=4)
+  decoded.push_pair(prompt="空", chosen="\t", rejected="b", line=5)
+  decoded.push_pair(prompt="同", chosen="x", rejected="x", line=6)
+  decoded.push_pair(prompt="题", chosen="a", rejected="b", line=2, eval=true)
+  decoded.push_pair(prompt="题", chosen="x", rejected="a", line=3, eval=true)
+  decoded.push_pair(prompt="题", chosen="x", rejected="a", line=4, eval=true)
+  assert_eq(decoded.report().as_json(), raw.report().as_json())
+}
+
+///|
+test "mixed inputs share indexes, line numbers, limits and redaction" {
+  let scan = @audit.Audit(limit=2)
+  scan.push_pair(prompt="原文\n不导出", chosen=" A", rejected="B", line=7)
+  scan.push(
+    "{\"prompt\":\"原文\\n不导出\",\"chosen\":\"B\",\"rejected\":\" A\"}",
+    line=9,
+  )
+  scan.push(first, line=12)
+  scan.push_pair(prompt="题", chosen="a", rejected="b", line=1, eval=true)
+  scan.push_pair(prompt="", chosen="", rejected="", line=3, eval=true)
+  let report = scan.report()
+  assert_eq(report.issues[0].code, "REVERSED_PAIR")
+  assert_eq(report.issues[0].related.unwrap().line, 7)
+  assert_eq(report.issues[1].code, "CROSS_SPLIT_PAIR")
+  assert_eq(report.issues[1].related.unwrap().line, 12)
+  assert_eq(report.summary.train_rows, 3)
+  assert_eq(report.summary.eval_rows, 2)
+  assert_eq(report.summary.valid_rows, 4)
+  assert_eq(report.counts.get("EMPTY_FIELD"), Some(1))
+  assert_true(report.summary.truncated)
+  assert_true(report.failed())
+  assert_false(report.as_json().contains("不导出"))
+}
