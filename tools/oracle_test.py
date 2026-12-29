@@ -29,7 +29,7 @@ PRIORITY = (DUP, CROSS, REVERSE, SHARED)
 class Row(NamedTuple):
     split: str
     line: int
-    prompt: str
+    prompt: str | tuple[tuple[str, str], ...]
     chosen: str
     rejected: str
 
@@ -46,16 +46,72 @@ def unique_keys(pairs):
     return obj
 
 
+def blank_field(value):
+    # Python also treats four ASCII information separators as whitespace.
+    # Keep these significant. JSONL blank-line handling uses SPACE separately.
+    return all(ch.isspace() and ch not in "\x1c\x1d\x1e\x1f" for ch in value)
+
+
+class MessageError(ValueError):
+    """The two arguments are a public rule name and an input-independent path."""
+
+
+def messages(items, field, *, answer=False):
+    """Validate a message sequence, preserving only role and unmodified content."""
+    if not items or (answer and len(items) != 1):
+        raise MessageError("INVALID_TURN", field)
+    parsed = []
+    next_role = "assistant" if answer else "user"
+    for index, message in enumerate(items):
+        path = f"{field}[{index}]"
+        if not isinstance(message, dict):
+            raise MessageError("INVALID_MESSAGE", path)
+        role, body = message.get("role"), message.get("content")
+        if role not in ("system", "user", "assistant"):
+            raise MessageError("INVALID_MESSAGE", path + ".role")
+        if message.get("tool_calls") not in (None, []):
+            raise MessageError("INVALID_MESSAGE", path + ".tool_calls")
+        if message.get("function_call") is not None:
+            raise MessageError("INVALID_MESSAGE", path + ".function_call")
+        if not isinstance(body, str) or blank_field(body):
+            raise MessageError("INVALID_MESSAGE", path + ".content")
+        if not (index == 0 and role == "system" and not answer) and role != next_role:
+            raise MessageError("INVALID_TURN", path + ".role")
+        parsed.append((role, body))
+        next_role = "assistant" if role == "user" else "user"
+    if parsed[-1][0] != ("user" if field == "prompt" else "assistant"):
+        raise MessageError("INVALID_TURN", field)
+    return tuple(parsed)
+
+
+def conversation(obj):
+    explicit = "prompt" in obj
+    context = messages(obj["prompt"], "prompt") if explicit else None
+    chosen = messages(obj["chosen"], "chosen", answer=explicit)
+    rejected = messages(obj["rejected"], "rejected", answer=explicit)
+    if not explicit:
+        context, other = chosen[:-1], rejected[:-1]
+        for i in range(max(len(context), len(other))):
+            if i >= min(len(context), len(other)) or context[i] != other[i]:
+                raise MessageError("CONTEXT_MISMATCH", f"rejected[{i}]")
+    return context, chosen[-1][1], rejected[-1][1]
+
+
 def parse_row(split, number, text):
     try:
         obj = json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique_keys)
     except ValueError:
         return "INVALID_JSON"
-    if not isinstance(obj, dict) or not all(isinstance(obj.get(k), str) for k in FIELDS):
+    if not isinstance(obj, dict):
         return "INVALID_RECORD"
-    row = Row(split, number, *(obj[k] for k in FIELDS))
-    if any(not value.strip(SPACE) for value in row[2:]):
-        return "EMPTY_FIELD"
+    if all(isinstance(obj.get(k), str) for k in FIELDS):
+        row = Row(split, number, *(obj[k] for k in FIELDS))
+        if any(blank_field(value) for value in row[2:]):
+            return "EMPTY_FIELD"
+    elif all(isinstance(obj.get(k), list) for k in FIELDS if k != "prompt" or k in obj):
+        row = Row(split, number, *conversation(obj))
+    else:
+        return "INVALID_RECORD"
     if row.chosen == row.rejected:
         return "IDENTICAL_ANSWERS"
     return row
@@ -79,7 +135,11 @@ def reference(train, evaluation=None, limit=1000):
             if not text.strip(SPACE):
                 continue
             summary[split + "_rows"] += 1
-            current = parse_row(split, line, text)
+            details = {}
+            try:
+                current = parse_row(split, line, text)
+            except MessageError as exc:
+                current, details["at"] = exc.args
             related = None
             if isinstance(current, str):
                 severity, code = "error", current
@@ -94,7 +154,7 @@ def reference(train, evaluation=None, limit=1000):
                 related = {"split": old.split, "line": old.line}
             summary[severity + "s"] += 1
             issues.append(dict(code=code, severity=severity, split=split, line=line,
-                               related=related))
+                               related=related, **details))
     summary.update(valid_rows=len(history), truncated=len(issues) > limit)
     counts = Counter(item["code"] for item in issues)
     return {"schema_version": 1, "summary": summary, "issues": issues[:limit],
@@ -109,8 +169,108 @@ def lines(*records):
     return "\n".join(records)
 
 
+def msg(role, content, **extra):
+    return dict(role=role, content=content, **extra)
+
+
+def chat(context, a="A", b="B", *, implicit=False):
+    left, right = [msg("assistant", a)], [msg("assistant", b)]
+    if implicit:
+        return json.dumps(dict(chosen=context + left, rejected=context + right), ensure_ascii=False)
+    return row(context, left, right)
+
+
+def chat_examples():
+    u, a, b = msg("user", "p"), msg("assistant", "A"), msg("assistant", "B")
+    sys = msg("system", "总是以中文回答")
+    ctx = [sys, u, a, msg("user", "再解释一下？🦉")]
+    x, y = chat(ctx), chat(ctx, "B", "A", implicit=True)
+    z = chat(ctx, "A", "Z", implicit=True)
+    other = chat(ctx, implicit=True)
+    simple = chat([u])
+    mismatch = "CONTEXT_MISMATCH"
+    bad, turn = "INVALID_MESSAGE", "INVALID_TURN"
+    yield "chat_explicit_implicit", x, other, [CROSS]
+    yield "chat_implicit_explicit", lines(other, x), y, [DUP, REVERSE]
+    yield "chat_same_over_cross", x, lines("", other, x), [CROSS, DUP]
+    yield "chat_cross_over_reverse", lines(y, x), other, [REVERSE, CROSS]
+    yield "chat_reverse_over_shared", lines(z, x), y, [REVERSE]
+    yield "chat_earliest_reverse", lines("", x, other), y, [DUP, REVERSE]
+    yield "chat_eval_reverse", simple, lines(z, x, y), [REVERSE]
+    yield "chat_shared", x, z, [SHARED]
+    yield "chat_prompt_types", lines(row(), row(json.dumps([u]))), simple, []
+    yield "chat_preserve_spaces", simple, chat([msg("user", "p ")]), []
+    yield "chat_distinct_history", x, chat(ctx[1:]), []
+    yield "chat_metadata", simple, row([dict(u, id=1)], [dict(a, score=3)], [b]), [CROSS]
+    no_tools = row([u], [dict(a, tool_calls=[], function_call=None)], [dict(b, tool_calls=None)])
+    yield "chat_empty_tools", simple, no_tools, [CROSS]
+    yield "chat_tool_row_not_indexed", row([u], [dict(a, tool_calls=[{}])], [b]), simple, [bad]
+    yield "chat_nonblank_controls", chat([msg("user", "\x1e")], "\x1f", "\u200b"), None, []
+    yield "chat_exact_unicode_space", simple, chat([msg("user", "p\u3000")]), []
+    yield "chat_mixed", lines(row([u]), row(None, [u, a], [u, b]),
+                              row("p", [a], [b]), row([u], [a], "B"),
+                              '{"chosen":"A","rejected":"B"}'), None, ["INVALID_RECORD"] * 5
+    yield "chat_equal", lines(chat([u], "A", "A"), chat(ctx, "a", "a", implicit=True)), \
+        None, ["IDENTICAL_ANSWERS"] * 2
+    divergent = json.dumps(dict(chosen=[u, a], rejected=[msg("user", "x"), b]))
+    yield "chat_invalid_not_indexed", lines(row([u], [a], [{}]), divergent,
+                                           chat([u], "B", "B")), simple, \
+        [bad, mismatch, "IDENTICAL_ANSWERS"]
+    yield "chat_duplicate_key", simple.replace('"role":', '"role":"user","role":', 1), \
+        None, ["INVALID_JSON"]
+    # Pin paths explicitly, including conflicts between multiple invalid fields.
+    paths = [
+        (row([msg("user", "\u3000")], [a], [b]), bad, "prompt[0].content"),
+        (row([u], [msg("assistant", "\u00a0")], [b]), bad, "chosen[0].content"),
+        (row([u], [a], [msg("assistant", "\u2000\u202f")]), bad, "rejected[0].content"),
+        (row([u], [dict(a, tool_calls=[{}])], [b]), bad, "chosen[0].tool_calls"),
+        (row([u, dict(a, function_call={}), u], [a], [b]), bad, "prompt[1].function_call"),
+        (row([u], [a], [dict(b, tool_calls=False)]), bad, "rejected[0].tool_calls"),
+        (row([u], [dict(a, tool_calls=[], function_call=False)], [b]), bad, "chosen[0].function_call"),
+        (row([dict(u, role="tool", tool_calls=[{}])], [a], [b]), bad, "prompt[0].role"),
+        (row([dict(u, tool_calls={}, function_call={}, content="")], [a], [b]), bad, "prompt[0].tool_calls"),
+        (row([u], [a], [dict(b, content=None, function_call="")]), bad, "rejected[0].function_call"),
+        (json.dumps(dict(chosen=[u, a], rejected=[u, dict(b, tool_calls=[{}])])),
+         bad, "rejected[1].tool_calls"),
+        (row([42], [a], [b]), bad, "prompt[0]"),
+        (row([{}], [a], [b]), bad, "prompt[0].role"),
+        (row([msg("tool", "x")], [a], [b]), bad, "prompt[0].role"),
+        (row([{"role": "user"}], [a], [b]), bad, "prompt[0].content"),
+        (row([u, msg("user", "\t ")], [], [b]), bad, "prompt[1].content"),
+        (row([u], [dict(a, content=False)], []), bad, "chosen[0].content"),
+        (row([u], [a], [dict(b, content=["B"])]), bad, "rejected[0].content"),
+        (row([], [], []), turn, "prompt"),
+        (row([sys], [a], [b]), turn, "prompt"),
+        (row([a], [a], [b]), turn, "prompt[0].role"),
+        (row([u, u, None], [a], [b]), turn, "prompt[1].role"),
+        (row([u, sys], [], []), turn, "prompt[1].role"),
+        (row([u, a], [a], [b]), turn, "prompt"),
+        (row([u], [None, a], [b]), turn, "chosen"),
+        (row([u], [u], [b]), turn, "chosen[0].role"),
+        (row([u], [a], [sys]), turn, "rejected[0].role"),
+        (row([u], [a], []), turn, "rejected"),
+        (json.dumps(dict(chosen=[], rejected=[u, b])), turn, "chosen"),
+        (json.dumps(dict(chosen=[u, a], rejected=[u])), turn, "rejected"),
+        (json.dumps(dict(chosen=[u, a], rejected=[sys, u, {}])), bad, "rejected[2].role"),
+        (divergent, mismatch, "rejected[0]"),
+        (json.dumps(dict(chosen=[u, a], rejected=[u, a, u, a])), mismatch, "rejected[1]"),
+        (json.dumps(dict(chosen=[u, a, u, b], rejected=[u, b])), mismatch, "rejected[1]"),
+        (json.dumps(dict(chosen=[u, a, u, a], rejected=[u, b, u, a])), mismatch, "rejected[1]"),
+    ]
+    batch = lines(*(sample for sample, _, _ in paths))
+    report = reference(batch)
+    assert [(i["code"], i["at"]) for i in report["issues"]] == [(c, p) for _, c, p in paths]
+    yield "chat_error_paths", batch, None, [code for _, code, _ in paths]
+    for separator in ("|", ":", "\t", "\n", "\x1f", "\0"):
+        def pair(first, second):
+            return chat([msg("user", first), msg("assistant", second), u])
+        yield f"chat_separator_{ord(separator)}", pair("x" + separator + "y", "z"), \
+            pair("x", "y" + separator + "z"), []
+
+
 def examples():
     """Each fixture also pins the expected codes independently of the oracle."""
+    yield from chat_examples()
     x, y, z = row(), row("p", "B", "A"), row("p", "A", "C")
     broken = "INVALID_JSON"
     invalid = "INVALID_RECORD"
@@ -130,6 +290,14 @@ def examples():
     yield "types", lines(row(0), row("p", False), row("p", "A", [])), None, [invalid] * 3
     yield "null_field", row("p", None), None, [invalid]
     yield "empty_prompt", row(""), None, [empty]
+    spaces = ("\t\n\v\f\r \x85\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006"
+              "\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
+    yield "unicode_whitespace", lines(*(row(c) for c in spaces)), None, [empty] * 25
+    yield "unicode_blank_answers", lines(row("p", "\u3000"), row("p", "A", "\xa0")), None, [empty] * 2
+    significant = "\x1c\x1d\x1e\x1f\u200b\ufeff"
+    yield "significant_controls", lines(*(row(c) for c in significant)), None, []
+    yield "unicode_exact_answers", row("p", "A\u3000", "A"), row("p", "A", "A\u3000"), [REVERSE]
+    yield "line_whitespace_stays_json", lines(" ", "\u00a0", "\u3000"), None, [broken, broken]
     yield "blank_answers", lines(row("p", "\r\n"), row("p", "A", "\t ")), None, [empty] * 2
     yield "type_before_empty", row("", None, ""), None, [invalid]
     yield "empty_before_equal", row("p", "", ""), None, [empty]
@@ -171,8 +339,20 @@ def generated(rng, n):
         kind = rng.randrange(20)
         if kind < 5:
             records.append(("", "\t", "{", "[]", row("p", " ", ""))[kind])
-        else:
+        elif kind < 12:
             records.append(row(rng.choice(prompts), rng.choice(answers), rng.choice(answers)))
+        else:
+            ctx = [msg("user", rng.choice(prompts))]
+            if rng.randrange(3) == 0:
+                ctx = [msg("system", "sys"), msg("user", "u"), msg("assistant", "a")] + ctx
+            raw = chat(ctx, rng.choice(answers), rng.choice(answers), implicit=bool(rng.randrange(2)))
+            if kind < 15:
+                data = json.loads(raw)
+                target = rng.choice(list(data))
+                item = rng.choice(data[target])
+                item["role" if kind == 12 else "content"] = rng.choice([None, "", [], "user", " "])
+                raw = json.dumps(data)
+            records.append(raw)
     return rng.choice(["", "\ufeff"]) + rng.choice(["\n", "\r\n"]).join(records)
 
 
@@ -242,6 +422,8 @@ class NativeTests(unittest.TestCase):
         parsed = json.loads(output.decode("utf-8"), parse_constant=reject_constant,
                             object_pairs_hook=unique_keys)
         self.compare_report(expected, parsed)
+        # In particular, legacy errors and pair warnings must not expose an "at" path.
+        self.assertEqual(expected["issues"], parsed["issues"])
         self.assertEqual(self.train.read_bytes(), train.encode())
         if evaluation is not None:
             self.assertEqual(self.evaluation.read_bytes(), evaluation.encode())
@@ -348,6 +530,14 @@ class NativeTests(unittest.TestCase):
         self.assertNotIn(secret.encode(), output)
         self.assertNotIn(b"private-train-", output)
         self.assertNotIn(b"private-eval-", output)
+
+    def test_chat_private(self):
+        secret = "SYNTHETIC_CHAT_PAYLOAD"
+        context = [msg("user", secret)]
+        good = chat(context, secret + "1", secret + "2")
+        malformed = row(context, [msg(secret, "A")], [])
+        output = self.check_data(lines(good, malformed), good, ["INVALID_MESSAGE", CROSS])
+        self.assertNotIn(secret.encode(), output)
 
     def test_cli_errors(self):
         self.train.write_bytes(row().encode())

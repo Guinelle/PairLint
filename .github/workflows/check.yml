@@ -71,6 +71,7 @@ jobs:
       # MoonBit's native output is named pairlint.exe even on Linux.
       - run: python tools/oracle_test.py _build/native/release/build/cmd/pairlint/pairlint.exe
       - run: python tools/web_parity.py
+      - run: python tools/check_samples.py
       - name: Exercise both responsive layouts in a network-disabled Chrome page
         if: runner.os == 'Linux'
         shell: bash
