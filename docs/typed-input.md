@@ -17,5 +17,28 @@ test "定位一条反转的标注" {
 先传入全部训练记录，再传入验证记录。每个集合各自从 1 开始编号。若输入没有文件行号，使用稳定的行序号即可。示例中验证集第 7 条和训练集第 18 条的偏好相反，需要人工核实。
 
 - `push_pair` 每次计入一条记录。空白字段会报 `EMPTY_FIELD`，即使三个字段都为空。
-- 仅 `push` 处理原始 JSON 行，负责跳过空行、拒绝重复键、检查字段类型等。已有字符串按原值比较，换行和首尾空格保留。
-- 两种入口可在同一实例中混用，共享规则、索引、报告上限和计数。报告仅列出问题类型和位置，不输出原文。详见[检查约定](contract.md)。
+- 仅 `push` 处理原始 JSON 行，负责跳过空行、拒绝重复键等。已有字符串按原值比较，换行和首尾空格保留。
+- 三种入口可在同一实例中混用，共享规则、索引、报告上限和计数。报告仅列出问题类型和位置，不输出原文。详见[检查约定](contract.md)。
+
+## 传入已解析的消息对象
+
+用 `push_json` 传入一个 MoonBit `Json`。上游若已把重复键覆盖为单个值，这一步便无法发现重复键。需要该检查时请传原始行给 `push` 或在解析器中拒绝重复键。
+
+~~~moonbit
+test "定位缺失的正文" {
+  let audit = @audit.Audit()
+  audit.push_json(
+    {
+      "prompt": [{ "role": "user" }],
+      "chosen": [{ "role": "assistant", "content": "4" }],
+      "rejected": [{ "role": "assistant", "content": "5" }],
+    },
+    line=4,
+  )
+  let issue = audit.report().issues[0]
+  assert_eq(issue.code, "INVALID_MESSAGE")
+  assert_eq(issue.at, Some("prompt[0].content"))
+}
+~~~
+
+[更多可运行测试](../chat_test.mbt)覆盖隐式提示、跨格式匹配、工具调用和脱敏报告。

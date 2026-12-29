@@ -1,12 +1,10 @@
-# 本地验证记录
+# 复现与验证
 
-2026-12-28，在 Windows x64 上用同一个 MoonBit 核心分别构建原生程序和浏览器版。以下为本地验证。远程构建和测试状态见 [GitHub Actions](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)。
+2026 年 12 月 29 日在 Windows x64 上验证 0.2.0。Windows 和 Ubuntu 的远程记录见 [GitHub Actions](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)。两套构建共用 MoonBit 核心。Ubuntu 任务还会用断网的 Chrome 页面运行交互测试。
 
-## 复现
+## 从源码复现
 
-持续集成在 Windows 与 Ubuntu 上分别检查原生 CLI 和 JavaScript 引擎。Ubuntu 任务还会启动无头 Chrome，在页面断网的条件下验证示例、导入、筛选和下载流程。各平台独立运行，便于识别路径或编码差异。
-
-先在项目根目录运行以下命令。Python 独立对照与计时脚本都只需标准库，JS 相关测试还需 Node.js。
+在项目根目录执行。除网页交互测试外，Python 脚本只使用标准库。JS 相关测试还需要 Node.js。
 
 ~~~powershell
 moon fmt --check
@@ -20,28 +18,37 @@ python tools/build_web.py
 $exe = "_build/native/release/build/cmd/pairlint/pairlint.exe"
 python tools/oracle_test.py $exe
 python tools/web_parity.py
-python tools/bench.py $exe
+python tools/check_samples.py
 moon package --list
 ~~~
 
-- 核心在 native、JS 两个后端各通过同一组 10 个测试，包括直接传入结构化偏好对及两种输入的一致性。
-- 原生程序通过 69 项测试。覆盖固定样本、随机批次、中文及带空格的路径、管道输入、输入保护、报告截断、严格模式、按警告类型拦截、编码错误、退出码等。
-- JS 适配层与独立 Python 参考实现做 46 组固定输入、24 组固定种子随机输入的对照。参考实现逐行回看记录，避免复用核心的哈希索引逻辑。两端结果相同。不同测试之间复用了样本，不合并计数。
-- 浏览器另测 1280 和 390 像素宽度。在装有 Python Playwright 及 Chrome 的环境，可运行下方命令，测试示例、文件选择、筛选与报告下载。窄视口属于桌面浏览器模拟。
-- `moon package --list` 仅预览打包文件。发布到 Mooncakes 前应确认命名空间并核对许可。
+| 验证 | 本地结果 |
+| --- | --- |
+| 核心测试 | native、JS 各通过 20 项，包括完整上下文、跨格式反转、消息位置、调用方修改数组、工具调用和 Unicode 空白 |
+| 原生程序 | 102 项通过，包括输入保护、路径、管道、编码、报告截断、退出码、选择性拦截和随机样本 |
+| JS 引擎 | 78 组固定样本、24 批固定种子随机样本与逐条回看的 Python 参考实现一致 |
+| 公开示例 | 两个后端与两份已保存的示例报告一致，检查 CLI 字段路径、仅汇总模式及无错误样本 |
+| 网页 | Chrome 断网环境下以 1280 和 390 像素宽度分别验证示例、文件导入、筛选、路径、异常报告拒绝和导出 |
+| 模块 | `moon package --list` 检查本地打包内容。发布前还需确认 Mooncakes 命名空间 |
+
+各组测试复用部分样本，不能将测试数相加。窄视口是桌面浏览器模拟。若已安装 Python Playwright 和 Chrome，可另运行以下命令。
 
 ~~~powershell
 python tools/ui_test.py --browser "C:\Program Files\Google\Chrome\Application\chrome.exe" --screens ../screens
 ~~~
 
-## 性能如何解读
+## 10 万条样本的压力测试
 
-[原始数据](benchmark-windows.json)来自 90,000 条训练样本与 10,000 条验证样本，共 10,198,361 字节。三轮都检查了完整警告列表与关联行号，包括 1,000 条集合内重复、1,000 条跨集合重复、2,000 条偏好反转和 1,000 条共享提示。
+~~~powershell
+python tools/bench.py $exe
+python tools/bench.py $exe --chat
+~~~
 
-| 测量项 | 本机结果 |
-| --- | --- |
-| 三轮耗时 | 0.552、0.562、0.613 秒 |
-| 中位吞吐量 | 177,923 行/秒 |
-| 子进程峰值工作集的中位数 | 52.34 MiB |
+两组各含 90,000 条训练记录与 10,000 条验证记录，每轮均校验全部警告的类型、集合和两端行号。预期 1,000 条集合内重复、1,000 条跨集重复、2,000 条偏好反转和 1,000 条共享提示，无错误。对话版训练集用显式提示，验证集用完整对话，所有提示最后一轮都是「结果是多少？」。只比较最后一轮会产生大量误报。
 
-计时含启动进程、读文件、检查、输出 5,000 条 JSON 明细，排除生成样本与 Python 校验。无预热，未清空系统文件缓存。短合成样本很少代表真实长回答、多轮对话或大型语料。换机器或样本长度后须重新测量。网页的 20 MiB 上限不适用于命令行。
+| 输入及原始结果 | 字节数 | 三轮耗时（秒） | 中位吞吐量（行/秒） | 子进程峰值工作集的中位数 |
+| --- | ---: | --- | ---: | ---: |
+| [纯文本](benchmark-text-windows.json) | 10,198,361 | 0.649、0.688、0.654 | 152,916 | 54.95 MiB |
+| [多轮对话](benchmark-chat-windows.json) | 36,190,361 | 1.681、1.701、1.525 | 59,504 | 107.71 MiB |
+
+计时包括进程启动、文件读取、检查和 5,000 条明细的 JSON 输出，排除样本生成与 Python 验证。无预热，未清空系统文件缓存。短合成语料的本机结果只供复现，受硬件、系统负载和文本长度影响。网页的 20 MiB 上限不适用于命令行。[0.1.0 的历史记录](benchmark-windows.json)保留供查阅。

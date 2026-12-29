@@ -65,7 +65,7 @@ def peak_bytes(pid):
         kernel.CloseHandle(handle)
 
 
-def sample(i, *, reverse=False, alternative=False):
+def sample(i, *, reverse=False, alternative=False, chat=False, implicit=False):
     if i % 2:
         prompt = f"What is {i} + 1?"
         answer = "The result is {}."
@@ -77,26 +77,38 @@ def sample(i, *, reverse=False, alternative=False):
     if reverse:
         a, b = b, a
     obj = {"prompt": prompt, "chosen": a, "rejected": b}
+    if chat:
+        # Every chat ends in exactly the same question. Only the preceding
+        # turns disambiguate the context, so a last-message index will fail.
+        history = [
+            {"role": "system", "content": "Answer with a short calculation."},
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": "OK."},
+            {"role": "user", "content": "结果是多少？"},
+        ]
+        obj = {} if implicit else {"prompt": history}
+        for key, answer in (("chosen", a), ("rejected", b)):
+            obj[key] = (history if implicit else []) + [{"role": "assistant", "content": answer}]
     return (json.dumps(obj, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
 
 
-def generate(train, evaluation):
+def generate(train, evaluation, chat=False):
     with train.open("wb") as f:
         for i in range(88_000):
-            f.write(sample(i))
+            f.write(sample(i, chat=chat))
         for i in range(1_000):
-            f.write(sample(i))
+            f.write(sample(i, chat=chat))
         for i in range(1_000, 2_000):
-            f.write(sample(i, reverse=True))
+            f.write(sample(i, reverse=True, chat=chat))
     with evaluation.open("wb") as f:
         for i in range(2_000, 3_000):
-            f.write(sample(i))
+            f.write(sample(i, chat=chat, implicit=True))
         for i in range(3_000, 4_000):
-            f.write(sample(i, reverse=True))
+            f.write(sample(i, reverse=True, chat=chat, implicit=True))
         for i in range(4_000, 5_000):
-            f.write(sample(i, alternative=True))
+            f.write(sample(i, alternative=True, chat=chat, implicit=True))
         for i in range(88_000, 95_000):
-            f.write(sample(i))
+            f.write(sample(i, chat=chat, implicit=True))
 
 
 SUMMARY = {
@@ -152,19 +164,22 @@ def measure(command, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pairlint", type=Path, help="path to the compiled native CLI")
-    exe = parser.parse_args().pairlint.resolve()
+    parser.add_argument("--chat", action="store_true",
+                        help="explicit chat training inputs, full transcript evaluation inputs")
+    options = parser.parse_args()
+    exe = options.pairlint.resolve()
     if not exe.is_file():
         parser.error(f"binary not found: {exe}")
     with tempfile.TemporaryDirectory(prefix="pairlint-bench-") as tmp:
         train, evaluation = Path(tmp) / "train.jsonl", Path(tmp) / "eval.jsonl"
-        generate(train, evaluation)
+        generate(train, evaluation, options.chat)
         size = train.stat().st_size + evaluation.stat().st_size
         args = ["check", train.name, "--eval", evaluation.name, "--json", "--limit", "5000"]
         runs = [measure([exe, *args], tmp) for _ in range(3)]
     median = statistics.median(r["seconds"] for r in runs)
     peaks = [r["peak_working_set_bytes"] for r in runs if r["peak_working_set_bytes"] is not None]
     result = {
-        "benchmark": "pairlint-synthetic-dpo-100k-v1",
+        "benchmark": "pairlint-shared-last-turn-100k-v1" if options.chat else "pairlint-synthetic-dpo-100k-v1",
         "args": args,
         "input_bytes": size,
         "verified_summary": SUMMARY,

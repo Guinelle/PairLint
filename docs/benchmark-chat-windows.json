@@ -1,0 +1,46 @@
+{
+  "benchmark": "pairlint-shared-last-turn-100k-v1",
+  "args": [
+    "check",
+    "train.jsonl",
+    "--eval",
+    "eval.jsonl",
+    "--json",
+    "--limit",
+    "5000"
+  ],
+  "input_bytes": 36190361,
+  "verified_summary": {
+    "train_rows": 90000,
+    "eval_rows": 10000,
+    "valid_rows": 100000,
+    "errors": 0,
+    "warnings": 5000,
+    "truncated": false
+  },
+  "verified_counts": {
+    "DUPLICATE_PAIR": 1000,
+    "CROSS_SPLIT_PAIR": 1000,
+    "REVERSED_PAIR": 2000,
+    "SHARED_PROMPT": 1000
+  },
+  "runs": [
+    {
+      "seconds": 1.6805649,
+      "peak_working_set_bytes": 113029120
+    },
+    {
+      "seconds": 1.7005623,
+      "peak_working_set_bytes": 112922624
+    },
+    {
+      "seconds": 1.5246382,
+      "peak_working_set_bytes": 112947200
+    }
+  ],
+  "median_seconds": 1.6805649,
+  "median_rows_per_second": 59504,
+  "memory_method": "K32GetProcessMemoryInfo.PeakWorkingSetSize (child only)",
+  "median_peak_working_set_bytes": 112947200,
+  "max_peak_working_set_bytes": 113029120
+}

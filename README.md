@@ -1,12 +1,20 @@
-# PairLint 0.1.0
+# PairLint 0.2.0
+
+[English](README.en.md) · [版本变化](CHANGELOG.md) · [验证记录](docs/validation.md)
 
 [![PairLint checks](https://github.com/Guinelle/PairLint/actions/workflows/check.yml/badge.svg)](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)
 
-在训练前检查 DPO 偏好数据的格式、重复、偏好反转和训练集与验证集的交叉。离线工具会把有问题的行和可供对照的原始行一起列出来。只读输入文件，不上传数据，不自动删行。
+PairLint 用 MoonBit 检查 DPO 训练数据。把 JSONL 交给命令行、离线网页或库，可以找出格式错误、重复样本、偏好反转和训练集与验证集的重叠，并回查两端行号。工具只读输入文件，检查过程不需要联网。
 
 ## 先试一次
 
-在完整的 Windows x64 发行包中双击 **PairLint.html**，选择「运行示例检查」。网页现场检查 11 条合成数据，得到 **4 条错误、4 条警告**。例如，训练集第 3 行把第 1 行中两个回答的优劣对调了。点选反转问题，定位到原文件核查。验证集第 1 行与训练集第 1 行完全重复，评估前应核实切分过程。
+解压 Windows x64 包，双击 **PairLint.html**，点击「多轮对话示例」。8 条合成样本会产生 **2 条错误和 3 条警告**。
+
+- 训练集第 1、2 行都问「这座城市在哪个国家？」。前文分别提到巴黎和布鲁塞尔，答案顺序相反也不会报警。
+- 第 3 行用另一种格式重复了巴黎的对话，但把两个答案的优劣标反。选中 `REVERSED_PAIR` 可以回查第 1 行。
+- 第 4 行缺少一条消息的正文。`INVALID_MESSAGE` 指向 `prompt[1].content`，即第二条消息的正文字段。
+
+另一个「纯文本示例」有 11 条数据，产生 4 条错误和 4 条警告。[逐行解读](examples/README.md)列出了两组示例的预期结果。
 
 用自己的数据时，选择训练集，可选验证集，运行检查后可下载 JSON 报告。网页两份文件合计上限为 20 MiB。更大的文件用命令行。网页用本地浏览器处理文件，加载数据可能短暂占用界面线程。仓库内的 `viewer.html` 是报告查看器模板，完整网页由构建脚本生成。
 
@@ -16,11 +24,11 @@
 
 ~~~powershell
 .\pairlint.exe check examples/clean.jsonl
-.\pairlint.exe check examples/train.jsonl --eval examples/eval.jsonl --out audit.json
+.\pairlint.exe check examples/chat-train.jsonl --eval examples/chat-eval.jsonl --out audit.json
 $LASTEXITCODE
 ~~~
 
-第一条命令退出码为 0，第二条为 1。生成的 `audit.json` 对应 [示例报告](examples/report.json)。再次执行须换一个未使用的输出文件名。检查不会覆盖任何现有文件。
+第一条命令退出码为 0，第二条为 1。生成的 `audit.json` 对应 [示例报告](examples/chat-report.json)。再次执行须换一个未使用的输出文件名。检查不会覆盖任何现有文件。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -43,15 +51,19 @@ $LASTEXITCODE
 
 ## 数据约定
 
-每个 UTF-8 JSONL 非空行包含三个显式字符串字段，分别是提示、倾向的回答和不倾向的回答。额外字段不参与比较。示例只需占用一行。
+使用 UTF-8 JSONL，每个非空行一条记录。支持 [TRL 偏好数据格式](https://huggingface.co/docs/trl/en/dataset_formats)中的以下三种文本结构。
 
-~~~json
-{"prompt":"二加二等于几？","chosen":"4","rejected":"3"}
+~~~jsonl
+{"prompt":"二加二？","chosen":"4","rejected":"3"}
+{"prompt":[{"role":"user","content":"二加二？"}],"chosen":[{"role":"assistant","content":"4"}],"rejected":[{"role":"assistant","content":"3"}]}
+{"chosen":[{"role":"user","content":"二加二？"},{"role":"assistant","content":"4"}],"rejected":[{"role":"user","content":"二加二？"},{"role":"assistant","content":"3"}]}
 ~~~
 
-这是 [TRL 偏好数据格式](https://huggingface.co/docs/trl/en/dataset_formats)的一个子集。对话消息数组、隐式提示、纯文本问答及单个 JSON 数组文件均不支持。检查器不判断回答事实是否正确，也不检测语义近似。JSON 解码后按原文精确比较，不合并空白，不做 Unicode 归一化。
+第一行是纯字符串。第二行用 `prompt` 存对话，第三行把共同历史写在两边，省略 `prompt`。第二、三行代表相同对话，会检出重复。第一行独立比较。对话可有一条开头的 `system`，之后 `user` 与 `assistant` 轮流发言，两个候选各自只含一条最终回复。详见[多轮样本](examples/chat-train.jsonl)。
 
-每个非空行只报告一个优先级最高的问题。错误行不进入后续索引，有警告的行仍计入有效行。物理行号从 1 开始，跳过空行时不重新编号。报告中 `related` 指向可对照的集合和行号，无关联时为 `null`。`summary.truncated` 表示明细是否被截断。报告不含原始样本或输入路径，仍应审慎分享行号和统计信息。详见[八类规则及顺序](docs/contract.md)。
+只比较解码后的正文与角色顺序，保留空白和大小写，忽略来源等额外元数据。不做 Unicode 归一化、语义去重或事实核查。对含工具调用的消息报告 `INVALID_MESSAGE`。不支持多模态内容、分叉后多轮回复或单个 JSON 数组文件。
+
+每个非空行只报告一个优先级最高的问题。错误行不进入后续索引，有警告的行仍计入有效行。物理行号从 1 开始，跳过空行时不重新编号。报告中 `related` 指向可对照的集合和行号，无关联时为 `null`。`summary.truncated` 表示明细是否被截断。报告不含原始样本或输入路径，仍应审慎分享行号和统计信息。消息下标从 0 开始，详见[十一类规则及顺序](docs/contract.md)。
 
 ## 从源码构建
 
@@ -70,7 +82,7 @@ python tools/build_web.py
 
 仓库中的 [browser/browser.mbt](browser/browser.mbt) 演示了对 `pairlint/audit` 的调用。每次检查新建一个 `@audit.Audit()`，依次调用 `check.push(row, line=n)` 送入训练行，再用 `check.push(row, line=n, eval=true)` 送入验证行。`check.report()` 返回快照，`report.as_json()` 序列化，`report.failed(strict=true)` 可判断是否应中断训练流程。当前模块名供本地开发使用，尚未在 Mooncakes 发布。
 
-核心使用完整字符串的三元组作为键，记录各集合首次出现的样本及训练提示位置。命令行逐行读文件，唯一提示及回答越多，索引占用越大。限制报告明细不能限制索引内存。先在小规模数据上验证格式和资源用量。
+已解析为 MoonBit `Json` 的对象可以用 `check.push_json(value, line=n)` 直接送入。核心使用完整提示和两个回答作为索引键。对话提示保存按顺序排列的角色与正文。命令行逐行读文件，唯一提示及回答越多，索引占用越大。限制报告明细不能限制索引内存。先在小规模数据上验证格式和资源用量。
 
 ## 许可和来源
 
