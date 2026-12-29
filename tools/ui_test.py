@@ -14,6 +14,49 @@ args = p.parse_args()
 examples = root / 'examples'
 expected = json.loads((examples/'report.json').read_text('utf-8'))
 
+chat = json.loads((examples/'chat-report.json').read_text('utf-8'))
+
+def test_chat(page, snapshot):
+    """Check that synthetic and file-backed conversations follow the same path."""
+    assert page.is_visible('#chatDemo')
+    for source in ('demo', 'files', 'report'):
+        if source == 'demo':
+            page.click('#chatDemo')
+        elif source == 'files':
+            for split in ('train','eval'):
+                page.set_input_files('#'+split+'File', examples/f'chat-{split}.jsonl')
+            page.click('#run')
+        else:
+            page.set_input_files('#file', examples/'chat-report.json')
+        page.wait_for_selector('#report')
+        for name in ('errors','warnings'):
+            assert page.text_content('#'+name) == str(chat['summary'][name])
+        page.click('#totals summary')
+        assert len(page.locator('#distribution b').all()) == 11
+        assert sum(map(int,page.locator('#distribution b').all_text_contents())) == len(chat['issues'])
+        page.click('#totals summary')
+        for item in chat['issues']:
+            if 'at' not in item:
+                continue
+            page.select_option('#rule', item['code'])
+            assert page.text_content('#at') == item['at']
+            assert item['at'] in page.inner_text('#items')
+            if source == 'demo' and item['code'] == 'INVALID_MESSAGE':
+                snapshot('chat')
+                page.click('#reset')
+                page.fill('#search', item['at'])
+                page.locator('#code').filter(has_text=item['code']).wait_for()
+                page.click('#reset')
+        page.select_option('#rule', 'SHARED_PROMPT')
+        assert not page.is_visible('#field') and page.text_content('#at') == ''
+        if source == 'report':
+            assert not page.is_visible('#download')
+        else:
+            with page.expect_download() as info:
+                page.click('#download')
+            assert json.loads(info.value.path().read_text('utf-8')) == chat
+        page.click('#close')
+
 def test_imports(page):
     """Exercise the file picker and rejection flow without persisting fixtures."""
     def load(report):
@@ -48,6 +91,32 @@ def test_imports(page):
         rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':5}))
         if limit:
             rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':4}))
+    invalid = deepcopy(expected)
+    invalid['issues'][0]['at'] = 'prompt'
+    rejected(invalid)
+    turn = dict(schema_version=1, summary=dict(train_rows=1, eval_rows=0, valid_rows=0,
+                errors=1, warnings=0, truncated=False), counts={'INVALID_TURN':1},
+                issues=[dict(code='INVALID_TURN', severity='error', split='train', line=1, related=None)])
+    rejected(turn)
+    for path in [None, 'raw-message', 'prompt[-1].role', 'chosen[0].secret', 'rejected[1].role\n', 'chosen[0].content USER_TEXT']:
+        turn['issues'][0]['at'] = path
+        rejected(turn)
+        assert 'USER_TEXT' not in page.inner_text('body')
+    for path in ['prompt','chosen[1]','rejected[1].role','prompt[0].content']:
+        turn['issues'][0]['at'] = path
+        load(turn)
+        page.wait_for_selector('#at')
+        assert page.text_content('#at') == path
+        page.click('#close')
+    tools = deepcopy(chat)
+    for field in ['tool_calls', 'function_call']:
+        path = 'chosen[0].' + field
+        tools['issues'][1]['at'] = path
+        load(tools)
+        page.wait_for_selector('#report')
+        page.select_option('#rule', 'INVALID_MESSAGE')
+        assert page.text_content('#at') == path
+        page.click('#close')
     # Empty physical lines make the largest line number exceed the row count.
     sparse = deepcopy(expected)
     sparse['issues'][-1]['line'] = 100
@@ -101,6 +170,7 @@ with sync_playwright() as api:
             assert page.locator('#download').is_hidden()
             page.click('#close')
             test_imports(page)
+            test_chat(page, snapshot)
             page.click('#demo')
             page.wait_for_selector('#report')
             assert page.text_content('#valid') == '7'

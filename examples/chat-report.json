@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "summary": {
+    "train_rows": 5,
+    "eval_rows": 3,
+    "valid_rows": 6,
+    "errors": 2,
+    "warnings": 3,
+    "truncated": false
+  },
+  "issues": [
+    {
+      "code": "REVERSED_PAIR",
+      "severity": "warning",
+      "split": "train",
+      "line": 3,
+      "related": {
+        "split": "train",
+        "line": 1
+      }
+    },
+    {
+      "code": "INVALID_MESSAGE",
+      "severity": "error",
+      "split": "train",
+      "line": 4,
+      "related": null,
+      "at": "prompt[1].content"
+    },
+    {
+      "code": "CROSS_SPLIT_PAIR",
+      "severity": "warning",
+      "split": "eval",
+      "line": 1,
+      "related": {
+        "split": "train",
+        "line": 1
+      }
+    },
+    {
+      "code": "SHARED_PROMPT",
+      "severity": "warning",
+      "split": "eval",
+      "line": 2,
+      "related": {
+        "split": "train",
+        "line": 2
+      }
+    },
+    {
+      "code": "CONTEXT_MISMATCH",
+      "severity": "error",
+      "split": "eval",
+      "line": 3,
+      "related": null,
+      "at": "rejected[1]"
+    }
+  ],
+  "counts": {
+    "REVERSED_PAIR": 1,
+    "INVALID_MESSAGE": 1,
+    "CROSS_SPLIT_PAIR": 1,
+    "SHARED_PROMPT": 1,
+    "CONTEXT_MISMATCH": 1
+  }
+}

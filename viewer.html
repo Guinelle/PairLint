@@ -65,15 +65,27 @@ header .wrap { min-height:72px }
 .upload { margin:0 0 18px; width:68px; height:68px; color:var(--teal); stroke-width:2 }
 .drop h2,.preview h2 { font-size:21px }
 .drop p { font-size:14px; margin:5px 0 21px }
-.drop button,#demo { min-height:44px; padding:0 22px; font-size:15px }
+.drop button { min-height:44px; padding:0 22px; font-size:15px }
 .preview { color:white; background:var(--deep); display:flex; flex-direction:column }
 .preview small { color:#c3deda; letter-spacing:.12em; font-weight:600; font-size:12px }
 .preview h2 { margin:8px 0 18px }
 .sample { display:grid; grid-template-columns:auto 1fr auto; gap:10px; padding:12px 0; align-items:center; border-top:1px solid #396266; font-size:14px }
 .sample code { font-size:13px; color:#c3deda }
 .sample i { width:8px; height:8px; background:#ff9880; border-radius:50% }
-.sample:last-of-type i { background:#ffce79 }
-#demo { margin:22px auto 0 0; background:var(--lime); color:#163d37; border-color:transparent }
+.sample + .sample i { background:#ffce79 }
+.demoRow { display:flex; flex-wrap:wrap; gap:10px; margin:20px 0 0 }
+.demoRow button { flex:1 1 140px; padding:0 10px; min-height:44px }
+#chatDemo { background:#194d50; color:white; border-color:#76aba5 }
+#chatDemo:hover { background:#236162; border-color:white }
+#formats { font-size:14px; margin-top:16px }
+#formats summary { color:var(--teal); font-weight:600; cursor:pointer }
+#formats p { margin:6px 0 }
+#formats strong { color:var(--ink) }
+#at { color:var(--teal); font-size:14px }
+#field { min-width:0 }
+.item small { overflow-wrap:anywhere }
+.item>span { min-width:0 }
+#demo { background:var(--lime); color:#163d37; border-color:transparent }
 #demo:hover { background:#e1ffae; color:#163d37 }
 .hint { margin-top:28px; font-size:14px }
 .hint code { display:inline-block; padding:4px 10px; border-radius:6px; background:#e9eeef; color:var(--ink); margin:5px 0 }
@@ -276,9 +288,18 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
         <h2>首次使用？先看一份示例</h2>
         <div class="sample"><i></i>两个回答完全相同<code>train : 3</code></div>
         <div class="sample"><i></i>跨集重复样本<code>eval : 2</code></div>
-        <button id="demo">查看示例报告<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <div class="demoRow">
+          <button id="demo">查看示例报告<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+          <button id="chatDemo" hidden>多轮对话示例<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
       </div>
     </div>
+    <details class="muted" id="formats" hidden>
+      <summary>支持哪些 JSONL 格式？</summary>
+      <p><strong>纯文本</strong>　每行一个对象，<code>prompt</code>、<code>chosen</code>、<code>rejected</code> 都是字符串。</p>
+      <p><strong>单独提供历史</strong>　<code>prompt</code> 是截至最后一次用户提问的消息数组。<code>chosen</code> 和 <code>rejected</code> 各是只含一条 <code>assistant</code> 消息的数组。</p>
+      <p><strong>两段完整对话</strong>　省略 <code>prompt</code>，两个回答数组各自包含相同的历史和一个最终回答。每条消息都要有角色 <code>role</code> 和非空文本 <code>content</code>。</p>
+    </details>
     <div class="hint muted">
       用命令行生成报告　<code>pairlint check train.jsonl --eval eval.jsonl --out report.json</code>
       <p id="tip">只有训练集时可省略 <code>--eval eval.jsonl</code>。查看器仅读取报告，无需导入原始数据。</p>
@@ -310,7 +331,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       </div>
       <div class="search">
         <svg viewBox="0 0 24 24" class="symbol" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-        <input id="search" aria-label="搜索问题、规则代码或行号" type="search" placeholder="搜索问题、规则代码或行号" maxlength="140" spellcheck="false" autocomplete="off">
+        <input id="search" aria-label="搜索问题、字段、规则代码或行号" type="search" placeholder="搜索问题、字段或行号" maxlength="140" spellcheck="false" autocomplete="off">
       </div>
       <select id="split" aria-label="按问题所在数据集筛选">
         <option value="all">全部数据集</option><option value="train">训练集</option><option value="eval">评估集</option>
@@ -344,6 +365,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
         <p id="explain"></p>
         <div class="places">
           <div><small>问题位置</small><strong id="place"></strong></div>
+          <div id="field" hidden><small>字段路径 · 数组下标从 0 开始</small><code id="at"></code></div>
           <div id="related"><small>最早匹配位置</small><strong id="origin"></strong></div>
         </div>
         <div class="fix">
@@ -374,8 +396,17 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       '这一行未能解析为一条 JSON 记录。可能有语法错误、重复键，或嵌套过深。',
       '逐行检查双引号、转义、逗号和括号。将同一个对象中的重复键合并，检查多层嵌套。确保每个对象独占一行，文本内的换行已转义。'],
     INVALID_RECORD: ['error', '记录结构不符合要求',
-      '每行应为 JSON 对象，且 prompt、chosen 和 rejected 三个字段都应是字符串。',
-      '核对三个字段的名称、大小写和类型。如果记录采用对话数组格式，先按统一的模板提取提示和两个回答，保留必要的上下文。'],
+      '每一行都应是一个 JSON 对象。当前字段缺失或类型不符合偏好数据格式。',
+      '纯文本须提供 prompt、chosen 和 rejected 三个字符串。对话格式使用消息数组，只有两个回答都含完整历史时才能省略 prompt。'],
+    INVALID_MESSAGE: ['error', '消息字段无效',
+      '对话中的每条消息都应是一个对象，包含有效的角色 role 和非空字符串 content。',
+      '按字段路径找到原始消息。检查 role 是否为 system、user 或 assistant，并确认 content 不是空白文本。带工具调用的消息请单独复核，当前仅检查文本对话。'],
+    INVALID_TURN: ['error', '对话轮次不完整或角色顺序有误',
+      '消息数量或角色顺序不符合要求。上下文应以用户提问结束，两种回答都应由 assistant 给出。',
+      '若有 system 消息，请放在开头。随后让 user 和 assistant 交替出现。若用 prompt 单独提供历史，每个回答数组只能包含一条 assistant 消息。'],
+    CONTEXT_MISMATCH: ['error', '两段对话的上下文不同',
+      '省略 prompt 时，chosen 和 rejected 在最终回答之前的对话必须相同，才能比较两个回答的优劣。',
+      '逐项核对两边的历史消息、角色和文字。若提问或先前回答不同，请回到数据源重新配对。'],
     EMPTY_FIELD: ['error', '必填字段为空',
       '提示或回答为空字符串，或仅含空白字符。这样的记录无法提供有效的偏好比较。',
       '检查 prompt、chosen 和 rejected 的原始值及清洗过程。从数据源补全缺失内容。若无法恢复，可将记录隔离并送交复核。'],
@@ -401,7 +432,8 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   const example = {
     schema_version:1,
     summary:{train_rows:10, eval_rows:4, valid_rows:10, errors:4, warnings:4, truncated:false},
-    counts:Object.fromEntries(Object.keys(rules).map(code => [code, 1])),
+    counts:{INVALID_JSON:1, INVALID_RECORD:1, EMPTY_FIELD:1, IDENTICAL_ANSWERS:1,
+      DUPLICATE_PAIR:1, CROSS_SPLIT_PAIR:1, REVERSED_PAIR:1, SHARED_PROMPT:1},
     issues:[
       {code:'IDENTICAL_ANSWERS', severity:'error', split:'train', line:3, related:null},
       {code:'EMPTY_FIELD', severity:'error', split:'train', line:5, related:null},
@@ -414,9 +446,18 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     ]
   };
 
+  const fieldRules = new Set(['INVALID_MESSAGE','INVALID_TURN','CONTEXT_MISMATCH']);
+  // Only structural paths can appear in an exported diagnostic or clipboard text.
+  function validField(issue) {
+    if (!fieldRules.has(issue.code)) return !Object.hasOwn(issue,'at');
+    if (typeof issue.at !== 'string') return false;
+    const path = /^(?:prompt|chosen|rejected)(?:\[(0|[1-9]\d{0,9})\])?(?:\.(?:role|content|tool_calls|function_call))?$/.exec(issue.at);
+    return path && (path[1] === undefined || Number(path[1]) <= 2147483647);
+  }
+
   function validate(data) {
     if (data?.schema_version !== 1 || !data.summary || !Array.isArray(data.issues)) {
-      throw new Error('请选择 PairLint v1 的 JSON 报告。可通过 --out report.json 生成。');
+      throw new Error('请选择 PairLint 的 JSON 报告（schema_version 为 1）。可通过 --out report.json 生成。');
     }
     const s = data.summary;
     const metrics = [s.train_rows, s.eval_rows, s.valid_rows, s.errors, s.warnings, s.train_rows + s.eval_rows];
@@ -449,7 +490,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     const seen = {train:new Set(), eval:new Set()};
     const left = {...data.counts};
     for (const [i, x] of data.issues.entries()) {
-      if (!locationOK(x) || !known(x.code) || x.severity !== rules[x.code][0] ||
+      if (!locationOK(x) || !known(x.code) || !validField(x) || x.severity !== rules[x.code][0] ||
           !(left[x.code] > 0) || (i && !before(data.issues[i-1], x)) ||
           (x.severity === 'error' ? x.related !== null : !locationOK(x.related))) {
         throw new Error('第 ' + (i+1) + ' 条诊断的规则或位置信息无效，请核对报告版本。');
@@ -544,7 +585,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     if (!issues.length) {
       if (s.truncated) empty('没有可查看的明细', '汇总中存在问题。重新生成报告时请提高 --limit 的值。');
       else if (!s.valid_rows) empty('没有可检查的记录', '输入中没有非空行。请检查原始 JSONL 文件。');
-      else empty('本次检查未发现问题', '所有非空记录均通过了 PairLint 的八项规则。');
+      else empty('本次检查未发现问题', '所有非空记录均通过了相应的数据检查。');
     }
     $('name').focus();
   }
@@ -561,8 +602,8 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       schema_version:1,
       summary:{train_rows,eval_rows,valid_rows,errors,warnings,truncated},
       counts,
-      issues:data.issues.map(({code,severity,split,line,related}) => ({
-        code,severity,split,line,related:related ? {split:related.split,line:related.line} : null
+      issues:data.issues.map(({code,severity,split,line,related,at}) => ({
+        code,severity,split,line,...(fieldRules.has(code) ? {at} : {}),related:related ? {split:related.split,line:related.line} : null
       }))
     });
   }
@@ -589,7 +630,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       $(split+'Pick').disabled = $(split+'Clear').disabled = busy;
     }
     $('run').disabled = busy || !filesBySplit.train || size > byteLimit;
-    $('demo').disabled = $('importReport').disabled = busy;
+    $('chatDemo').disabled = $('demo').disabled = $('importReport').disabled = busy;
     text('run', busy ? '正在检查…' : '开始检查');
     $('size').className = size > byteLimit ? 'notice' : 'muted';
     text('size',size > byteLimit ? '文件合计超过 20 MiB，请改用下方命令行。' :
@@ -628,8 +669,10 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   if (local) {
     $('checker').hidden = false;
     $('drop').hidden = true;
-    text('mode','离线检查工具');
-    text('intro','检查 JSONL 中的格式错误、重复样本和偏好冲突。每行应包含 prompt、chosen 和 rejected 三个字符串字段。');
+    $('formats').hidden = false;
+    $('chatDemo').hidden = typeof window.pairlintChatDemo !== 'function';
+    text('mode','离线检查工具 · 0.2.0');
+    text('intro','检查纯文本和多轮对话中的格式错误、重复样本与偏好冲突。报告只显示位置和问题类型，不包含原文。');
     text('tip','只有训练集时可省略 --eval eval.jsonl。已有 JSON 报告也可直接拖入页面。');
     text('close','返回首页');
     for (const split of splits) {
@@ -676,6 +719,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
           (split !== 'all' && x.split !== split) || (code !== 'all' && x.code !== code)) return false;
       if (!tokens.length) return true;
       const fields = [x.code, rules[x.code][1], levelNames[x.severity], x.split, label(x)];
+      if (x.at) fields.push(x.at);
       if (x.related) fields.push(x.related.split, label(x.related));
       const terms = fields.join(' ').toLowerCase();
       return tokens.every(t => /^\d+$/.test(t)
@@ -716,7 +760,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       row.className = 'item';
       badge(kind, x);
       title.textContent = rules[x.code][1];
-      where.textContent = label(x);
+      where.textContent = label(x) + (x.at ? ' · ' + x.at : '');
       arrow.className = 'arrow';
       arrow.textContent = '›';
       arrow.setAttribute('aria-hidden', 'true');
@@ -749,10 +793,12 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     text('explain', explain);
     text('advice', fix);
     text('place', label(x));
+    $('field').hidden = !x.at;
+    text('at', x.at ?? '');
     $('related').hidden = !x.related;
     text('origin', x.related ? label(x.related) : '');
     clearDetails();
-    currentCopy = [x.code + ' · ' + title, label(x), x.related ? '最早匹配 ' + label(x.related) : '',
+    currentCopy = [x.code + ' · ' + title, label(x), x.at ? '字段路径 ' + x.at : '', x.related ? '最早匹配 ' + label(x.related) : '',
       explain, '建议　' + fix].filter(Boolean).join('\n');
     if (clicked && compact.matches) {
       $('detail').focus({preventScroll:true});
@@ -797,6 +843,11 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
       show(example, '示例报告 · 合成数据');
     }
   };
+  $('chatDemo').onclick = () => {
+    reading++;
+    text('live', '');
+    show(JSON.parse(window.pairlintChatDemo()), '多轮对话示例 · 合成数据', true);
+  };
   $('close').onclick = () => {
     reading++;
     clearTimeout(timer);
@@ -807,7 +858,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     clearDetails();
     $('items').replaceChildren();
     $('distribution').replaceChildren();
-    for (const id of ['name','counts','valid','errors','warnings','limited','origin','place','hits','position','pageNo']) {
+    for (const id of ['name','counts','valid','errors','warnings','limited','origin','place','at','hits','position','pageNo']) {
       text(id, '');
     }
     $('rule').replaceChildren();
