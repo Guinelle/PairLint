@@ -65,8 +65,8 @@ def test_imports(page):
 
     def rejected(report):
         load(report)
-        page.wait_for_selector('#error')
-        assert not page.is_visible('#report')
+        page.wait_for_selector('#error:visible, #report:visible')
+        assert page.is_visible('#error') and not page.is_visible('#report'), report
         page.click('#dismiss')
 
     empty = dict(schema_version=1, summary=dict(train_rows=0, eval_rows=0, valid_rows=0,
@@ -84,30 +84,75 @@ def test_imports(page):
         short = deepcopy(expected)
         short['summary']['truncated'] = True
         short['issues'] = short['issues'][:limit]
-        load(short)
-        page.wait_for_selector('#limited')
-        assert page.is_visible('#totals') and page.text_content('#errors') == '4'
-        page.click('#close')
         rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':5}))
         if limit:
             rejected(dict(short, counts={'INVALID_JSON':4, 'DUPLICATE_PAIR':4}))
     invalid = deepcopy(expected)
     invalid['issues'][0]['at'] = 'prompt'
     rejected(invalid)
-    turn = dict(schema_version=1, summary=dict(train_rows=1, eval_rows=0, valid_rows=0,
-                errors=1, warnings=0, truncated=False), counts={'INVALID_TURN':1},
-                issues=[dict(code='INVALID_TURN', severity='error', split='train', line=1, related=None)])
-    rejected(turn)
-    for path in [None, 'raw-message', 'prompt[-1].role', 'chosen[0].secret', 'rejected[1].role\n', 'chosen[0].content USER_TEXT']:
-        turn['issues'][0]['at'] = path
-        rejected(turn)
-        assert 'USER_TEXT' not in page.inner_text('body')
-    for path in ['prompt','chosen[1]','rejected[1].role','prompt[0].content']:
-        turn['issues'][0]['at'] = path
-        load(turn)
-        page.wait_for_selector('#at')
-        assert page.text_content('#at') == path
+    def one_error(code, path=None):
+        issue = dict(code=code, severity='error', split='train', line=1, related=None)
+        if path is not None:
+            issue['at'] = path
+        return dict(schema_version=1, summary=dict(train_rows=1, eval_rows=0, valid_rows=0,
+                    errors=1, warnings=0, truncated=False), counts={code:1}, issues=[issue])
+
+    paths = {
+        'INVALID_MESSAGE': ['chosen[1]', 'prompt[0].content', 'rejected[0].role'],
+        'INVALID_TURN': ['prompt', 'chosen', 'rejected[1].role'],
+        'CONTEXT_MISMATCH': ['rejected[0]', 'rejected[10]'],
+    }
+    for code, accepted in paths.items():
+        for path in accepted:
+            load(one_error(code, path))
+            page.wait_for_selector('#at')
+            assert page.text_content('#at') == path
+            page.click('#close')
+
+    bad_paths = {
+        'INVALID_TURN': ['prompt[0].content', 'chosen[1]', 'chosen[0].tool_calls',
+                         'raw-message', 'prompt[-1].role', 'rejected[1].role\n'],
+        'INVALID_MESSAGE': ['prompt', 'prompt.role', 'chosen[0].secret', 'chosen[0].content USER_TEXT',
+                            'chosen[03].content', 'rejected[2147483648].content'],
+        'CONTEXT_MISMATCH': ['prompt[0]', 'chosen[0]', 'rejected', 'rejected[1].role'],
+    }
+    for code, invalid_paths in bad_paths.items():
+        rejected(one_error(code))
+        for path in invalid_paths:
+            rejected(one_error(code, path))
+            assert 'USER_TEXT' not in page.inner_text('body')
+
+    # Truncation hides a suffix. It cannot move a finding before a visible
+    # eval issue, reuse a referenced row or turn an invalid train row into evidence.
+    for code in ['CROSS_SPLIT_PAIR', 'SHARED_PROMPT']:
+        prefix = one_error('INVALID_RECORD')
+        prefix['summary'].update(eval_rows=2, valid_rows=2, warnings=1, truncated=True)
+        prefix['counts'][code] = 1
+        rejected(prefix)  # the only train record is invalid
+        prefix['summary'].update(train_rows=2, eval_rows=1)
+        load(prefix)      # the other train record can supply evidence
+        page.wait_for_selector('#limited')
         page.click('#close')
+        prefix['issues'][0]['split'] = 'eval'
+        rejected(prefix)  # no eval row remains
+
+    late = one_error('INVALID_RECORD')
+    late['summary'].update(train_rows=3, eval_rows=1, valid_rows=2, errors=2, truncated=True)
+    late['counts']['INVALID_RECORD'] = 2
+    late['issues'][0]['split'] = 'eval'
+    rejected(late)  # a hidden error cannot be in train after eval started
+
+    reserved = dict(schema_version=1,
+                    summary=dict(train_rows=4, eval_rows=0, errors=1, warnings=2, valid_rows=3, truncated=True),
+                    counts={'DUPLICATE_PAIR':2, 'INVALID_JSON':1},
+                    issues=[dict(code='DUPLICATE_PAIR',severity='warning',split='train',line=n,
+                                 related=dict(split='train',line=n-2)) for n in (3,4)])
+    rejected(reserved)  # two distinct reference rows and two warning rows already fill train
+    reserved['issues'][1]['related']['line'] = 1
+    load(reserved)      # two duplicates can share their original row
+    page.wait_for_selector('#limited')
+    page.click('#close')
+
     tools = deepcopy(chat)
     for field in ['tool_calls', 'function_call']:
         path = 'chosen[0].' + field
@@ -117,6 +162,19 @@ def test_imports(page):
         page.select_option('#rule', 'INVALID_MESSAGE')
         assert page.text_content('#at') == path
         page.click('#close')
+    # A prefix may end in either split. Loading every length also exercises
+    # referenced rows shared by several diagnostics and summary-only reports.
+    for example in (expected, chat):
+        for limit in range(len(example['issues'])):
+            short = deepcopy(example)
+            short['issues'] = short['issues'][:limit]
+            short['summary']['truncated'] = True
+            load(short)
+            page.wait_for_selector('#limited:visible, #error:visible')
+            assert page.is_visible('#limited') and page.is_visible('#totals'), (limit, short)
+            assert page.text_content('#errors') == str(example['summary']['errors'])
+            assert page.text_content('#warnings') == str(example['summary']['warnings'])
+            page.click('#close')
     # Empty physical lines make the largest line number exceed the row count.
     sparse = deepcopy(expected)
     sparse['issues'][-1]['line'] = 100

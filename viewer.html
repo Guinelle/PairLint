@@ -451,8 +451,17 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   function validField(issue) {
     if (!fieldRules.has(issue.code)) return !Object.hasOwn(issue,'at');
     if (typeof issue.at !== 'string') return false;
-    const path = /^(?:prompt|chosen|rejected)(?:\[(0|[1-9]\d{0,9})\])?(?:\.(?:role|content|tool_calls|function_call))?$/.exec(issue.at);
-    return path && (path[1] === undefined || Number(path[1]) <= 2147483647);
+    const path = /^(prompt|chosen|rejected)(?:\[(0|[1-9]\d{0,9})\](?:\.(role|content|tool_calls|function_call))?)?$/.exec(issue.at);
+    if (!path) return false;
+    const [, field, index, property] = path;
+    if (index !== undefined && Number(index) > 2147483647) return false;
+    // Match the paths produced by read_messages and chat_parts in chat.mbt.
+    switch (issue.code) {
+      case 'INVALID_MESSAGE': return index !== undefined;
+      case 'INVALID_TURN': return index === undefined || property === 'role';
+      case 'CONTEXT_MISMATCH': return field === 'rejected' && index !== undefined && !property;
+      default: return false;
+    }
   }
 
   function validate(data) {
@@ -512,6 +521,19 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     // Rows count nonblank records, not the largest physical line number.
     if (seen.train.size > s.train_rows || seen.eval.size > s.eval_rows) {
       throw new Error('报告中引用的记录数超出对应数据集的行数。');
+    }
+    // Every hidden issue follows the visible prefix. It needs a new row,
+    // distinct from all visible issues and their (possibly shared) sources.
+    const trainLeft = s.train_rows - seen.train.size;
+    const evalLeft = s.eval_rows - seen.eval.size;
+    const crossLeft = (left.CROSS_SPLIT_PAIR ?? 0) + (left.SHARED_PROMPT ?? 0);
+    const needsSource = crossLeft > 0 && seen.train.size === invalid.train.size;
+    // A cross-split match needs at least one valid training row. Its first
+    // valid training record cannot be a diagnostic itself.
+    const reserved = needsSource ? 1 : 0;
+    const available = evalLeft + (seen.eval.size ? 0 : trainLeft - reserved);
+    if (trainLeft < reserved || crossLeft > evalLeft || total - data.issues.length > available) {
+      throw new Error('剩余记录不足以产生报告中的诊断，请核对数据集和截断位置。');
     }
     return data;
   }
