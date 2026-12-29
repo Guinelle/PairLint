@@ -31,7 +31,7 @@ fn transcript(city : String, answer : String) -> Json {
 
 ///|
 test "same full context across formats resolves to the original source" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_json(explicit_chat("Paris"), line=11)
   audit.push_json(
     {
@@ -52,7 +52,7 @@ test "same full context across formats resolves to the original source" {
 
 ///|
 test "same last question with distinct user history or system instructions is not leakage" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_json(explicit_chat("Paris"), line=1)
   audit.push_json(explicit_chat("Brussels"), line=1, eval=true)
   let other = history("Paris")
@@ -71,7 +71,7 @@ test "same last question with distinct user history or system instructions is no
 
 ///|
 test "missing content retains physical line, not the user's private message" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push(" ", line=1)
   audit.push(
     (
@@ -88,7 +88,7 @@ test "missing content retains physical line, not the user's private message" {
 
 ///|
 test "a mismatch between full transcripts does not seed either index" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_json(
     {
       "chosen": transcript("Paris", "France"),
@@ -106,7 +106,7 @@ test "a mismatch between full transcripts does not seed either index" {
 
 ///|
 test "stray role, empty candidate and unknown role have different paths" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   for
     n, entry in [
       (
@@ -131,7 +131,7 @@ test "stray role, empty candidate and unknown role have different paths" {
 
 ///|
 test "caller mutation cannot change an indexed transcript" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   let original = history("Paris")
   audit.push_json(
     {
@@ -148,7 +148,7 @@ test "caller mutation cannot change an indexed transcript" {
 
 ///|
 test "an equal prompt string is not a conversation, even if it looks like JSON" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_pair(
     prompt=Json::array(history("Paris")).stringify(),
     chosen="France",
@@ -161,7 +161,7 @@ test "an equal prompt string is not a conversation, even if it looks like JSON" 
 
 ///|
 test "truncation keeps all chat counts and issues remain private" {
-  let audit = @audit.Audit(limit=0)
+  let audit = @pairlint.Audit(limit=0)
   audit.push_json(explicit_chat("PrivateCity"), line=1)
   audit.push_json(explicit_chat("PrivateCity"), line=2)
   audit.push_json({ "chosen": [], "rejected": [] }, line=3)
@@ -176,7 +176,7 @@ test "truncation keeps all chat counts and issues remain private" {
 
 ///|
 test "unicode whitespace is empty but meaningful text retains its spacing" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_pair(prompt="q", chosen="\u{3000}\t", rejected="answer", line=1)
   audit.push_json(
     {
@@ -196,7 +196,7 @@ test "unicode whitespace is empty but meaningful text retains its spacing" {
 
 ///|
 test "tool invocations must not turn into identical text-only replies" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push(
     (
       #|{"prompt":[{"role":"user","content":"q"}],"chosen":[{"role":"assistant","content":"checking","tool_calls":[{"id":"hidden-a"}]}],"rejected":[{"role":"assistant","content":"checking","tool_calls":[{"id":"hidden-b"}]}]}

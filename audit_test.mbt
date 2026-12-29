@@ -9,7 +9,7 @@ let other = "{\"prompt\":\"题\",\"chosen\":\"x\",\"rejected\":\"a\"}"
 
 ///|
 test "retains the earliest train location, even if the reverse exists" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push(first, line=4)
   a.push(reverse, line=5)
   a.push(first, line=6, eval=true)
@@ -25,7 +25,7 @@ test "retains the earliest train location, even if the reverse exists" {
 
 ///|
 test "blank rows are skipped without losing physical locations" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push("\uFEFF" + first, line=1)
   a.push("\t ", line=2)
   a.push(other, line=3)
@@ -40,7 +40,7 @@ test "blank rows are skipped without losing physical locations" {
 
 ///|
 test "reports are independent snapshots including rule counts" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push(first, line=1)
   let before = a.report()
   a.push(other, line=1, eval=true)
@@ -56,7 +56,7 @@ test "reports are independent snapshots including rule counts" {
 
 ///|
 test "an invalid row never creates cross-split evidence" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push("{\"prompt\":\"题\",\"chosen\":\"a\",\"rejected\":\"a\"}", line=1)
   a.push(first, line=1, eval=true)
   let r = a.report()
@@ -68,7 +68,7 @@ test "an invalid row never creates cross-split evidence" {
 
 ///|
 test "zero detail retains totals, failure and independent per-rule counts" {
-  let a = @audit.Audit(limit=0)
+  let a = @pairlint.Audit(limit=0)
   a.push("not json", line=1)
   a.push("[]", line=2)
   a.push("{}", line=3)
@@ -82,7 +82,7 @@ test "zero detail retains totals, failure and independent per-rule counts" {
 
 ///|
 test "duplicate field names and non-string values are not trusted" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push(
     "{\"prompt\":\"q\",\"prompt\":\"p\",\"chosen\":\"a\",\"rejected\":\"b\"}",
     line=1,
@@ -97,7 +97,7 @@ test "duplicate field names and non-string values are not trusted" {
 
 ///|
 test "typed keys do not collide across embedded separators" {
-  let a = @audit.Audit()
+  let a = @pairlint.Audit()
   a.push("{\"prompt\":\"p|a\",\"chosen\":\"b\",\"rejected\":\"c\"}", line=1)
   a.push("{\"prompt\":\"p\",\"chosen\":\"a|b\",\"rejected\":\"c\"}", line=2)
   assert_eq(a.report().issues.length(), 0)
@@ -105,7 +105,7 @@ test "typed keys do not collide across embedded separators" {
 
 ///|
 test "eligibility for strict mode is independent of retained details" {
-  let a = @audit.Audit(limit=1)
+  let a = @pairlint.Audit(limit=1)
   a.push(first, line=1)
   a.push(first, line=2)
   a.push("{", line=3)
@@ -118,8 +118,8 @@ test "eligibility for strict mode is independent of retained details" {
 
 ///|
 test "structured input and decoded JSONL yield the same complete report" {
-  let raw = @audit.Audit()
-  let decoded = @audit.Audit()
+  let raw = @pairlint.Audit()
+  let decoded = @pairlint.Audit()
   raw.push(first, line=1)
   raw.push(reverse, line=4)
   raw.push("{\"prompt\":\"空\",\"chosen\":\"\\t\",\"rejected\":\"b\"}", line=5)
@@ -139,7 +139,7 @@ test "structured input and decoded JSONL yield the same complete report" {
 
 ///|
 test "mixed inputs share indexes, line numbers, limits and redaction" {
-  let scan = @audit.Audit(limit=2)
+  let scan = @pairlint.Audit(limit=2)
   scan.push_pair(prompt="原文\n不导出", chosen=" A", rejected="B", line=7)
   scan.push(
     "{\"prompt\":\"原文\\n不导出\",\"chosen\":\"B\",\"rejected\":\" A\"}",

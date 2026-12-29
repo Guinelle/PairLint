@@ -37,6 +37,10 @@ python tools/build_web.py
 python tools/check_samples.py
 ~~~
 
-Open `_build/PairLint.html` locally. For library usage see [the browser adapter](browser/browser.mbt) and [tests](chat_test.mbt). The local development module is `pairlint/audit`. It has not been published to Mooncakes.
+Open `_build/PairLint.html` locally.
+
+## Use the library
+
+Run `moon add Guinelle/pairlint` in a MoonBit project and add `"Guinelle/pairlint"` to the import block in `moon.pkg`. Create a fresh `@pairlint.Audit()` for each run. Feed the training split first, then the evaluation split, using one-based physical line numbers. Pass a raw JSON line to `push`, a decoded object to `push_json` or a string triple to `push_pair`. Call `report()` to get a snapshot. See [the tested example](README.md#在-moonbit-中使用核心库), [the browser adapter](browser/browser.mbt) and [the conversation tests](chat_test.mbt).
 
 [MIT](LICENSE) · [Third-party notices](licenses/) · Synthetic examples · AI-assisted development and testing.

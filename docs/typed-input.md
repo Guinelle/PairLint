@@ -1,10 +1,10 @@
 # 直接检查内存中的偏好对
 
-从数据库、标注工具或其他解析器取得三个字符串后，可调用 `Audit::push_pair`，省去拼接与解析 JSON 的步骤。以下示例在已导入 `pairlint/audit` 的包中运行。
+从数据库、标注工具或其他解析器取得三个字符串后，可调用 `Audit::push_pair`，省去拼接与解析 JSON 的步骤。以下示例在已导入 `Guinelle/pairlint` 的包中运行。
 
 ~~~moonbit
 test "定位一条反转的标注" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_pair(prompt="2 + 2", chosen="4", rejected="3", line=18)
   audit.push_pair(prompt="2 + 2", chosen="3", rejected="4", line=7, eval=true)
   let issue = audit.report().issues[0]
@@ -26,7 +26,7 @@ test "定位一条反转的标注" {
 
 ~~~moonbit
 test "定位缺失的正文" {
-  let audit = @audit.Audit()
+  let audit = @pairlint.Audit()
   audit.push_json(
     {
       "prompt": [{ "role": "user" }],

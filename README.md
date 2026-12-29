@@ -80,7 +80,28 @@ python tools/build_web.py
 
 ### 在 MoonBit 中使用核心库
 
-仓库中的 [browser/browser.mbt](browser/browser.mbt) 演示了对 `pairlint/audit` 的调用。每次检查新建一个 `@audit.Audit()`，依次调用 `check.push(row, line=n)` 送入训练行，再用 `check.push(row, line=n, eval=true)` 送入验证行。`check.report()` 返回快照，`report.as_json()` 序列化，`report.failed(strict=true)` 可判断是否应中断训练流程。当前模块名供本地开发使用，尚未在 Mooncakes 发布。
+在已有的 MoonBit 项目根目录运行 `moon add Guinelle/pairlint`。下面的示例仅在测试中调用这个库，因此在调用方的 `moon.pkg` 中加入测试依赖。要在业务代码中使用，请将 `"Guinelle/pairlint"` 加入常规 `import` 块。
+
+~~~moonbit
+import {
+  "Guinelle/pairlint",
+} for "test"
+~~~
+
+下面的例子检查两条偏好相反的记录。可以将它保存为测试文件 `pairlint_test.mbt`，运行 `moon test`。
+
+~~~moonbit
+test "look up the original training line" {
+  let check = @pairlint.Audit()
+  check.push_pair(prompt="2 + 2", chosen="4", rejected="3", line=18)
+  check.push_pair(prompt="2 + 2", chosen="3", rejected="4", line=7, eval=true)
+  let finding = check.report().issues[0]
+  assert_eq(finding.code, "REVERSED_PAIR")
+  assert_eq(finding.related.unwrap().line, 18)
+}
+~~~
+
+每次检查都新建一个 `@pairlint.Audit()`。输入原始 JSONL 时，依次调用 `check.push(row, line=n)` 送入训练行，再用 `check.push(row, line=n, eval=true)` 送入验证行。`check.report()` 返回快照，`report.as_json()` 序列化，`report.failed(strict=true)` 可判断是否应中断训练流程。另见 [浏览器适配层](browser/browser.mbt) 和 [库用法](docs/typed-input.md)。
 
 已解析为 MoonBit `Json` 的对象可以用 `check.push_json(value, line=n)` 直接送入。核心使用完整提示和两个回答作为索引键。对话提示保存按顺序排列的角色与正文。命令行逐行读文件，唯一提示及回答越多，索引占用越大。限制报告明细不能限制索引内存。先在小规模数据上验证格式和资源用量。
 

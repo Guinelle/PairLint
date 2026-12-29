@@ -1,4 +1,4 @@
-name = "pairlint/audit"
+name = "Guinelle/pairlint"
 
 version = "0.2.0"
 

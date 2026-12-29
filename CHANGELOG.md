@@ -2,6 +2,7 @@
 
 ## 0.2.0 · 2026-12-29
 
+- 核心包使用 Mooncakes 模块名 `Guinelle/pairlint`，默认导入名为 `@pairlint`。
 - 同时支持显式对话提示和隐式共同历史。以完整的角色、正文和顺序区分对话。
 - 新增 `INVALID_MESSAGE`、`INVALID_TURN` 和 `CONTEXT_MISMATCH`。命令行、网页和 JSON 报告都可定位消息字段。旧报告可在新版打开。
 - 月兔库新增 `Audit::push_json`。`Issue` 新增可选的 `at` 字段。使用自定义解析器的调用者应允许新增规则，见[兼容性说明](docs/contract.md)。

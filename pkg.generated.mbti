@@ -1,5 +1,5 @@
 // Generated file, DON'T EDIT IT
-package "pairlint/audit"
+package "Guinelle/pairlint"
 
 import {
   "moonbitlang/core/json",
