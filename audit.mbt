@@ -13,12 +13,13 @@ pub struct Issue {
   split : String
   line : Int32
   related : Location?
+  at : String?
 }
 
 ///|
 /// Keep an explicit null for unpaired issues in the wire format.
 pub impl @json.ToJson for Issue with fn to_json(i) {
-  {
+  let fields : Map[String, Json] = {
     "code": @json.Json(i.code),
     "severity": @json.Json(i.severity),
     "split": @json.Json(i.split),
@@ -28,6 +29,10 @@ pub impl @json.ToJson for Issue with fn to_json(i) {
       None => @json.null
     },
   }
+  if i.at is Some(at) {
+    fields["at"] = @json.Json(at)
+  }
+  Json::object(fields)
 }
 
 ///|
@@ -63,9 +68,16 @@ pub fn Report::failed(self : Report, strict~ : Bool = false) -> Bool {
 
 ///|
 /// Use structured keys: a delimiter joined key is ambiguous for multiline/code data.
+#derive(Eq, Hash)
+priv enum PromptKey {
+  Plain(String)
+  Conversation(Array[(String, String)])
+}
+
+///|
 priv struct Index {
-  pairs : Map[(String, String, String), Int32]
-  prompts : Map[String, Int32]
+  pairs : Map[(PromptKey, String, String), Int32]
+  prompts : Map[PromptKey, Int32]
 }
 
 ///|
@@ -113,6 +125,7 @@ fn Audit::record(
   pos : Location,
   code : String,
   related : Location?,
+  at? : String,
 ) -> Unit {
   let severity = if related is None {
     self.errors += 1
@@ -129,6 +142,7 @@ fn Audit::record(
       split: pos.split,
       line: pos.line,
       related,
+      at,
     })
   }
 }
@@ -138,7 +152,7 @@ fn Audit::record(
 fn Audit::compare_pair(
   self : Audit,
   pos : Location,
-  p : String,
+  p : PromptKey,
   a : String,
   b : String,
 ) -> Unit {
@@ -177,6 +191,12 @@ fn Audit::begin_row(self : Audit, line : Int32, eval : Bool) -> Location {
 }
 
 ///|
+/// Keep the original value for comparison, only use trimming for validation.
+fn blank_text(value : String) -> Bool {
+  value[:].trim_start_by(Char::is_whitespace).is_empty()
+}
+
+///|
 fn Audit::check_fields(
   self : Audit,
   pos : Location,
@@ -184,14 +204,12 @@ fn Audit::check_fields(
   chosen : String,
   rejected : String,
 ) -> Unit {
-  if prompt.trim().is_empty() ||
-    chosen.trim().is_empty() ||
-    rejected.trim().is_empty() {
+  if blank_text(prompt) || blank_text(chosen) || blank_text(rejected) {
     self.record(pos, "EMPTY_FIELD", None)
   } else if chosen == rejected {
     self.record(pos, "IDENTICAL_ANSWERS", None)
   } else {
-    self.compare_pair(pos, prompt, chosen, rejected)
+    self.compare_pair(pos, Plain(prompt), chosen, rejected)
   }
 }
 
@@ -234,9 +252,33 @@ pub fn Audit::push(
       return
     }
   }
-  match value {
-    { "prompt": String(p), "chosen": String(a), "rejected": String(b), .. } =>
+  self.consume(pos, value)
+}
+
+///|
+/// Accept an already parsed preference object. A JSON parser that rejects
+/// duplicate keys should be used upstream if duplicate detection is needed.
+pub fn Audit::push_json(
+  self : Audit,
+  value : Json,
+  line~ : Int32,
+  eval~ : Bool = false,
+) -> Unit {
+  self.consume(self.begin_row(line, eval), value)
+}
+
+///|
+fn Audit::consume(self : Audit, pos : Location, value : Json) -> Unit {
+  guard value is Object(fields) else {
+    self.record(pos, "INVALID_RECORD", None)
+    return
+  }
+  match (fields.get("prompt"), fields.get("chosen"), fields.get("rejected")) {
+    (Some(String(p)), Some(String(a)), Some(String(b))) =>
       self.check_fields(pos, p, a, b)
+    (Some(Array(p)), Some(Array(a)), Some(Array(b))) =>
+      self.check_chat(pos, Some(p), a, b)
+    (None, Some(Array(a)), Some(Array(b))) => self.check_chat(pos, None, a, b)
     _ => self.record(pos, "INVALID_RECORD", None)
   }
 }

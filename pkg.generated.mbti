@@ -13,6 +13,7 @@ import {
 type Audit
 pub fn Audit::Audit(limit? : Int32) -> Self
 pub fn Audit::push(Self, String, line~ : Int32, eval? : Bool) -> Unit
+pub fn Audit::push_json(Self, @json.Json, line~ : Int32, eval? : Bool) -> Unit
 pub fn Audit::push_pair(Self, prompt~ : String, chosen~ : String, rejected~ : String, line~ : Int32, eval? : Bool) -> Unit
 pub fn Audit::report(Self) -> Report
 
@@ -22,6 +23,7 @@ pub struct Issue {
   split : String
   line : Int32
   related : Location?
+  at : String?
 }
 pub impl @json.ToJson for Issue
 

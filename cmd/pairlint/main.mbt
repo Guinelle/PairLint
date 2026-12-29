@@ -1,11 +1,13 @@
 ///|
 let usage =
-  #|PairLint 0.1.0  |  Offline DPO preference data checks
+  #|PairLint 0.2.0  |  Offline DPO preference data checks
   #|
   #|pairlint check TRAIN [--eval EVAL] [--strict | --fail-on CODE ...] [--limit N]
   #|               [--json] [--out NEW_REPORT.json]
   #|
-  #|Reads UTF-8 lines with string fields prompt, chosen and rejected.
+  #|Reads UTF-8 JSONL text pairs or conversational preferences.
+  #|Use prompt + chosen/rejected, or two transcripts sharing their history.
+  #|Message paths use zero-based indices. File lines start at 1.
   #|Use a JSONL path or - for standard input. Only one split can read stdin.
   #|--eval FILE   compare validation pairs with the training split
   #|--strict      warnings also fail the check
@@ -136,6 +138,9 @@ fn render(report : @audit.Report, failed : Bool) -> String {
   buf.write_string("\{s.errors} error(s)  \{s.warnings} warning(s)\n")
   for i in report.issues {
     buf.write_string("\{i.severity}  \{i.code}  \{i.split}:\{i.line}")
+    if i.at is Some(path) {
+      buf.write_string("  at \{path}")
+    }
     if i.related is Some(r) {
       buf.write_string("  <->  \{r.split}:\{r.line}")
     }
@@ -161,7 +166,7 @@ async fn main {
     return
   }
   if args is ["--version"] {
-    @stdio.stdout.text.write("pairlint 0.1.0\n")
+    @stdio.stdout.text.write("pairlint 0.2.0\n")
     return
   }
   guard options(args) is Some(opt) else {
