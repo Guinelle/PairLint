@@ -100,6 +100,9 @@ def conversation(obj):
 def parse_row(split, number, text):
     try:
         obj = json.loads(text, parse_constant=reject_constant, object_pairs_hook=unique_keys)
+        # Python decodes valid surrogate pairs but also allows lone surrogates.
+        # Check every decoded key and value, including otherwise ignored metadata.
+        json.dumps(obj, ensure_ascii=False).encode("utf-8")
     except ValueError:
         return "INVALID_JSON"
     if not isinstance(obj, dict):
@@ -285,6 +288,17 @@ def examples():
     yield "duplicate_key", x[:-1] + ',"prompt":"different"}', None, [broken]
     yield "escaped_duplicate_key", x[:-1] + r',"pro\u006dpt":"p"}', None, [broken]
     yield "nested_duplicate_key", x[:-1] + ',"more":{"a":1,"a":2}}', None, [broken]
+    yield "unpaired_surrogate", lines(
+        r'{"prompt":"\ud800","chosen":"A","rejected":"B"}',
+        r'{"prompt":"p","chosen":"A","rejected":"\udc00"}',
+        x[:-1] + r',"meta":{"\ud800":1}}',
+        x[:-1] + r',"meta":[{"note":"\udc00"}]}',
+    ), None, [broken] * 4
+    yield "surrogate_pair_and_literal_escape", lines(
+        r'{"prompt":"\ud83d\ude00","chosen":"A","rejected":"B"}',
+        row("😀"),
+        row(r"\ud800"),
+    ), None, [DUP]
     yield "non_objects", lines("1", "true", "null", "[]", '"x"'), None, [invalid] * 5
     yield "missing", '{"prompt":"p","rejected":"B"}', None, [invalid]
     yield "types", lines(row(0), row("p", False), row("p", "A", [])), None, [invalid] * 3
@@ -507,6 +521,19 @@ class NativeTests(unittest.TestCase):
     def test_zero_limit(self):
         self.check_data(lines(row(), row(), "{"), row(), limit=0)
 
+    def test_zero_limit_text_lists_full_rule_counts(self):
+        train = lines(row(), row(), row(), row(a="B", b="A"))
+        for tail, flags, status in (("", (), 0), ("", ("--fail-on", REVERSE), 1), ("{", (), 1)):
+            with self.subTest(tail=tail, flags=flags):
+                output = self.invoke("-", "--limit", "0", *flags, status=status,
+                                     pipe=lines(train, tail).encode())
+                expected = ["  DUPLICATE_PAIR  2", "  REVERSED_PAIR  1"]
+                if tail:
+                    expected.append("  INVALID_JSON  1")
+                counts = [line for line in output.decode().splitlines() if line.startswith("  ")]
+                self.assertEqual(counts, sorted(expected))
+                self.assertNotIn(b"train:", output)
+
     def test_limit_hides_error_but_keeps_exit_code(self):
         self.check_data(lines(row(), row(), "{"), limit=1)
 
@@ -538,6 +565,39 @@ class NativeTests(unittest.TestCase):
         malformed = row(context, [msg(secret, "A")], [])
         output = self.check_data(lines(good, malformed), good, ["INVALID_MESSAGE", CROSS])
         self.assertNotIn(secret.encode(), output)
+
+    def verify_saved(self, status, *args):
+        result = subprocess.run([self.exe, "verify", *args], cwd=self.root,
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, status, result)
+        self.assertNotIn(b"PRIVATE", result.stdout + result.stderr)
+        return result.stdout if status == 0 else result.stderr
+
+    def test_verify_checks_structure_not_training_quality(self):
+        for limit in (0, 1, 1000):
+            data = self.invoke("-", "--json", "--limit", str(limit), status=1,
+                               pipe=lines(row(), row(), "{").encode())
+            for bom in (b"", b"\xef\xbb\xbf"):
+                self.output.write_bytes(bom + data)
+                self.assertIn(b"VALID", self.verify_saved(0, self.output))
+                self.assertEqual(self.output.read_bytes(), bom + data)
+
+    def test_verify_rejects_bad_reports_without_echoing_input(self):
+        raw = json.dumps(reference("{")).encode()
+        for bad in (b"", b"PRIVATE", b"\xef\xbb\xbf" * 2 + raw,
+                    raw.replace(b'"errors": 1', b'"errors": 0, "errors": 1'),
+                    raw.replace(b'"line": 1', b'"line": 0')):
+            self.output.write_bytes(bad)
+            self.assertIn(b"INVALID", self.verify_saved(1, self.output))
+
+    def test_verify_usage_encoding_and_size(self):
+        for args in ((), ("-",), ("missing",), ("PRIVATE", "--json")):
+            self.verify_saved(2, *args)
+        self.output.write_bytes(b"\xff")
+        self.verify_saved(2, self.output)
+        with self.output.open("wb") as f:
+            f.truncate(64 * 1024 * 1024 + 1)
+        self.assertIn(b"64 MiB", self.verify_saved(2, self.output))
 
     def test_cli_errors(self):
         self.train.write_bytes(row().encode())

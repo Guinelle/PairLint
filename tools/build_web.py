@@ -11,7 +11,8 @@ args = parser.parse_args()
 js = (ROOT/'_build/js/release/build/browser/browser.js').read_text(encoding='utf-8')
 template = (ROOT/'viewer.html').read_text(encoding='utf-8')
 marker = '<!-- PAIRLINT_ENGINE -->'
-if template.count(marker) != 1 or 'exports.audit_text' not in js or '</script' in js.lower():
+required = ('exports.audit_text', 'exports.verify_report')
+if template.count(marker) != 1 or not all(name in js for name in required) or '</script' in js.lower():
     raise SystemExit('Check the template marker and MoonBit CommonJS export.')
 
 def demo_files(prefix):
@@ -20,7 +21,7 @@ def demo_files(prefix):
     return json.dumps(samples, ensure_ascii=True).replace('<', '\\u003c')
 
 source = ('<script>\n(() => {\nconst exports = {};\n' + js +
-          '\nwindow.pairlintAudit=exports.audit_text;\n' +
+          '\nwindow.pairlintAudit=exports.audit_text;\nwindow.pairlintVerify=exports.verify_report;\n' +
           'window.pairlintDemo=()=>exports.audit_text(...' + demo_files('') + ');\n' +
           'window.pairlintChatDemo=()=>exports.audit_text(...' + demo_files('chat-') + ');\n})();\n</script>')
 notices = [ROOT/'LICENSE', *sorted((ROOT/'licenses').glob('*'))]

@@ -62,10 +62,8 @@ header .wrap { min-height:72px }
   display:flex; justify-content:center; align-items:center; flex-direction:column;
   border:1.5px dashed #8bb1ac; text-align:center; background:white;
 }
-.upload { margin:0 0 18px; width:68px; height:68px; color:var(--teal); stroke-width:2 }
 .drop h2,.preview h2 { font-size:21px }
 .drop p { font-size:14px; margin:5px 0 21px }
-.drop button { min-height:44px; padding:0 22px; font-size:15px }
 .preview { color:white; background:var(--deep); display:flex; flex-direction:column }
 .preview small { color:#c3deda; letter-spacing:.12em; font-weight:600; font-size:12px }
 .preview h2 { margin:8px 0 18px }
@@ -189,7 +187,6 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   .launch,.workspace,.summary { grid-template-columns:minmax(0,1fr) }
   .drop,.preview { padding:22px }
   .drop h2,.preview h2 { font-size:19px }
-  .upload { width:50px; height:50px; margin-bottom:10px }
   .drop p { margin-bottom:16px }
   .sample code { font-size:12px }
   .hint { margin-top:18px }
@@ -273,15 +270,10 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
         </div>
       </div>
       <div class="drop" id="drop">
-        <svg class="upload" viewBox="0 0 68 68" aria-hidden="true">
-          <path d="M12 17a6 6 0 0 1 6-6h19l11 11v30a6 6 0 0 1-6 6H18a6 6 0 0 1-6-6z" fill="#e5f7f2" transform="rotate(-11 30 35)"/>
-          <path d="M21 13a6 6 0 0 1 6-6h18l11 11v32a6 6 0 0 1-6 6H27a6 6 0 0 1-6-6z" fill="white"/>
-          <path d="M44 7v9q0 3 3 3h9M30 26h16M30 34h10M30 42h7"/>
-          <circle cx="51" cy="49" r="13" fill="#d4f697"/><path d="M51 55V43m-5 5 5-5 5 5"/>
-        </svg>
-        <h2>拖入报告文件</h2>
-        <p class="muted">使用 PairLint 生成的 JSON 报告</p>
-        <button id="open" class="primary"><svg aria-hidden="true"><use href="#folder"/></svg>选择报告</button>
+        <h2>在仓库根目录运行</h2>
+        <p><code>moon build --target js --release</code></p>
+        <p><code>python tools/build_web.py</code></p>
+        <p class="muted">打开生成的 <code>_build/PairLint.html</code></p>
       </div>
       <div class="preview">
         <small>内置示例 · 合成数据</small>
@@ -393,8 +385,8 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   const text = (id, value) => { $(id).textContent = value; };
   const rules = {
     INVALID_JSON: ['error', 'JSON 无法解析',
-      '这一行未能解析为一条 JSON 记录。可能有语法错误、重复键，或嵌套过深。',
-      '逐行检查双引号、转义、逗号和括号。将同一个对象中的重复键合并，检查多层嵌套。确保每个对象独占一行，文本内的换行已转义。'],
+      '这一行未能解析为一条 JSON 记录。可能有语法错误、重复键或不完整的 Unicode 转义。',
+      '逐行检查双引号、转义、逗号和括号。检查同一对象内的重复键和 Unicode 转义。确保每个对象独占一行，文本内的换行已转义。'],
     INVALID_RECORD: ['error', '记录结构不符合要求',
       '每一行都应是一个 JSON 对象。当前字段缺失或类型不符合偏好数据格式。',
       '纯文本须提供 prompt、chosen 和 rejected 三个字符串。对话格式使用消息数组，只有两个回答都含完整历史时才能省略 prompt。'],
@@ -447,96 +439,19 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
   };
 
   const fieldRules = new Set(['INVALID_MESSAGE','INVALID_TURN','CONTEXT_MISMATCH']);
-  // Only structural paths can appear in an exported diagnostic or clipboard text.
-  function validField(issue) {
-    if (!fieldRules.has(issue.code)) return !Object.hasOwn(issue,'at');
-    if (typeof issue.at !== 'string') return false;
-    const path = /^(prompt|chosen|rejected)(?:\[(0|[1-9]\d{0,9})\](?:\.(role|content|tool_calls|function_call))?)?$/.exec(issue.at);
-    if (!path) return false;
-    const [, field, index, property] = path;
-    if (index !== undefined && Number(index) > 2147483647) return false;
-    // Match the paths produced by read_messages and chat_parts in chat.mbt.
-    switch (issue.code) {
-      case 'INVALID_MESSAGE': return index !== undefined;
-      case 'INVALID_TURN': return index === undefined || property === 'role';
-      case 'CONTEXT_MISMATCH': return field === 'rejected' && index !== undefined && !property;
-      default: return false;
-    }
-  }
-
-  function validate(data) {
-    if (data?.schema_version !== 1 || !data.summary || !Array.isArray(data.issues)) {
-      throw new Error('请选择 PairLint 的 JSON 报告（schema_version 为 1）。可通过 --out report.json 生成。');
-    }
-    const s = data.summary;
-    const metrics = [s.train_rows, s.eval_rows, s.valid_rows, s.errors, s.warnings, s.train_rows + s.eval_rows];
-    if (!metrics.every(n => Number.isSafeInteger(n) && n >= 0) || typeof s.truncated !== 'boolean' ||
-        s.valid_rows + s.errors !== s.train_rows + s.eval_rows || (s.warnings > 0 && s.warnings >= s.valid_rows)) {
-      throw new Error('报告的统计字段有误，请重新生成报告。');
-    }
-    // Counts cover the full scan. A truncated issues list is only a prefix.
-    const known = code => typeof code === 'string' && Object.prototype.hasOwnProperty.call(rules, code);
-    if (!data.counts || typeof data.counts !== 'object' || Array.isArray(data.counts)) {
-      throw new Error('报告缺少有效的规则计数，请重新生成报告。');
-    }
-    const remaining = {error:s.errors, warning:s.warnings};
-    for (const [code,n] of Object.entries(data.counts)) {
-      if (!known(code) || !Number.isSafeInteger(n) || n < 0) {
-        throw new Error('报告含有未知规则或无效计数。');
-      }
-      remaining[rules[code][0]] -= n;
-    }
-    const cross = (data.counts.CROSS_SPLIT_PAIR ?? 0) + (data.counts.SHARED_PROMPT ?? 0);
-    const total = s.errors + s.warnings;
-    if (remaining.error || remaining.warning || cross > s.eval_rows || (cross && !s.train_rows) ||
-        data.issues.length > total || s.truncated !== (data.issues.length < total)) {
-      throw new Error('规则计数、明细与汇总不一致，请检查报告是否完整。');
-    }
-    const locationOK = x => x && (x.split === 'train' || x.split === 'eval') &&
-      Number.isSafeInteger(x.line) && x.line > 0;
-    const before = (x, y) => x.split === y.split ? x.line < y.line : x.split === 'train';
-    const invalid = {train:new Set(), eval:new Set()};
-    const seen = {train:new Set(), eval:new Set()};
-    const left = {...data.counts};
-    for (const [i, x] of data.issues.entries()) {
-      if (!locationOK(x) || !known(x.code) || !validField(x) || x.severity !== rules[x.code][0] ||
-          !(left[x.code] > 0) || (i && !before(data.issues[i-1], x)) ||
-          (x.severity === 'error' ? x.related !== null : !locationOK(x.related))) {
-        throw new Error('第 ' + (i+1) + ' 条诊断的规则或位置信息无效，请核对报告版本。');
-      }
-      left[x.code]--;
-      seen[x.split].add(x.line);
-      const r = x.related;
-      if (!r) {
-        invalid[x.split].add(x.line);
-        continue;
-      }
-      if (!before(r,x) || invalid[r.split].has(r.line) ||
-          (x.code === 'DUPLICATE_PAIR' && r.split !== x.split) ||
-          (['CROSS_SPLIT_PAIR','SHARED_PROMPT'].includes(x.code) && (x.split !== 'eval' || r.split !== 'train'))) {
-        throw new Error('第 ' + (i+1) + ' 条诊断的关联位置不符合规则。');
-      }
-      seen[r.split].add(r.line);
-    }
-    // Rows count nonblank records, not the largest physical line number.
-    if (seen.train.size > s.train_rows || seen.eval.size > s.eval_rows) {
-      throw new Error('报告中引用的记录数超出对应数据集的行数。');
-    }
-    // Every hidden issue follows the visible prefix. It needs a new row,
-    // distinct from all visible issues and their (possibly shared) sources.
-    const trainLeft = s.train_rows - seen.train.size;
-    const evalLeft = s.eval_rows - seen.eval.size;
-    const crossLeft = (left.CROSS_SPLIT_PAIR ?? 0) + (left.SHARED_PROMPT ?? 0);
-    const needsSource = crossLeft > 0 && seen.train.size === invalid.train.size;
-    // A cross-split match needs at least one valid training row. Its first
-    // valid training record cannot be a diagnostic itself.
-    const reserved = needsSource ? 1 : 0;
-    const available = evalLeft + (seen.eval.size ? 0 : trainLeft - reserved);
-    if (trainLeft < reserved || crossLeft > evalLeft || total - data.issues.length > available) {
-      throw new Error('剩余记录不足以产生报告中的诊断，请核对数据集和截断位置。');
-    }
-    return data;
-  }
+  // The MoonBit verifier reads the original UTF-8 text.
+  // Do this before JSON.parse can discard repeated keys or round numeric fields.
+  const importErrors = {
+    json: '报告含有无效 JSON 或重复键。请打开单份 UTF-8 报告，原始 JSONL 请先运行检查。',
+    schema: '请选择 PairLint 的 JSON 报告（schema_version 为 1）。',
+    summary: '报告的有效行数、错误数或警告数与数据集大小不符。',
+    counts: '规则计数与汇总不一致，或包含未知规则。',
+    truncated: '诊断条数与截断标记不一致。',
+    issue: '诊断的规则、严重程度、行号或消息路径无效。',
+    order: '诊断未按训练集、评估集和原始行号依次排列。',
+    related: '诊断的关联位置不符合规则。',
+    capacity: '剩余记录不足以产生报告中的诊断，请核对数据集和截断位置。'
+  };
 
   const pageSize = 40;
   const compact = matchMedia('(max-width:680px)');
@@ -577,7 +492,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     $('totals').hidden = false;
   }
   function show(data, filename, generated = false) {
-    const {summary:s} = validate(data);
+    const s = data.summary;
     downloadable = generated ? cleanReport(data) : '';
     $('download').hidden = !downloadable;
     if (local) {
@@ -718,6 +633,11 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     }
     $('run').onclick = scan;
     $('importReport').onclick = () => $('file').click();
+  } else {
+    text('mode', '源码预览');
+    text('intro', '可预览内置报告。要检查文件或导入报告，请按以下步骤生成离线网页。');
+    $('replace').hidden = true;
+    text('tip', '构建好的离线网页可单独使用，无需联网或安装开发工具。');
   }
   function empty(title, description, reset = false) {
     $('workspace').hidden = true;
@@ -828,6 +748,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     }
   }
   async function load(files) {
+    if (!local) return message('请先构建并打开 _build/PairLint.html。');
     const seq = ++reading;
     text('live','');
     if (files.length !== 1) return message('请一次打开一份 JSON 报告。');
@@ -838,19 +759,20 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     try {
       const raw = await readInput(f);
       if (seq !== reading) return;
+      const problem = window.pairlintVerify(raw);
+      if (problem) return message(importErrors[problem] || '报告未通过校验，请重新生成。');
       const data = JSON.parse(raw.replace(/^\uFEFF/,''));
       show(data, f.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '�'));
     } catch (err) {
       if (seq !== reading) return;
       if (err instanceof SyntaxError) message('无法解析 JSON。请打开 UTF-8 报告文件，原始 JSONL 需先用 PairLint 检查。');
       else if (err instanceof TypeError) message('报告编码无效，请选择 UTF-8 格式的 JSON 文件。');
-      else if (err.constructor === Error) message(err.message);
       else message('无法打开这份报告，请检查文件的读取权限和内容。');
     } finally {
       if (seq === reading) text('live','');
     }
   }
-  $('open').onclick = $('replace').onclick = () => $('file').click();
+  $('replace').onclick = () => $('file').click();
   $('file').onchange = e => {
     if (e.target.files.length) load(e.target.files);
     e.target.value = '';
@@ -889,7 +811,7 @@ dd { margin:1px 0 0; font-weight:650; font-size:25px; line-height:1.25 }
     $('home').hidden = $('privacy').hidden = false;
     downloadable = '';
     $('download').hidden = true;
-    $(local ? 'trainPick' : 'open').focus();
+    $(local ? 'trainPick' : 'demo').focus();
   };
   for (const b of levels) b.onclick = () => { level = b.dataset.level; filter(); };
   $('search').oninput = () => { clearTimeout(timer); timer = setTimeout(filter, 120); };

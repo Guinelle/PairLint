@@ -78,6 +78,10 @@ def test_imports(page):
     # A claimed pass cannot contain hidden findings or an invalid UTF-8 byte.
     rejected(dict(empty, counts={'INVALID_JSON':1}))
     rejected(dict(empty, counts=None))
+    # JSON.parse alone would silently keep the last key and round the fraction.
+    raw = json.dumps(empty).encode()
+    rejected(raw.replace(b'"errors": 0', b'"errors": 99, "errors": 0'))
+    rejected(raw.replace(b'"schema_version": 1', b'"schema_version": 1.00000000000000001'))
     rejected(dict(empty, counts={'UNKNOWN_RULE':0}))
     rejected(json.dumps(dict(empty, note='bad-byte')).encode().replace(b'bad-byte', b'\xff'))
     for limit in [0, 2]:
@@ -90,68 +94,25 @@ def test_imports(page):
     invalid = deepcopy(expected)
     invalid['issues'][0]['at'] = 'prompt'
     rejected(invalid)
-    def one_error(code, path=None):
-        issue = dict(code=code, severity='error', split='train', line=1, related=None)
-        if path is not None:
-            issue['at'] = path
-        return dict(schema_version=1, summary=dict(train_rows=1, eval_rows=0, valid_rows=0,
-                    errors=1, warnings=0, truncated=False), counts={code:1}, issues=[issue])
-
-    paths = {
-        'INVALID_MESSAGE': ['chosen[1]', 'prompt[0].content', 'rejected[0].role'],
-        'INVALID_TURN': ['prompt', 'chosen', 'rejected[1].role'],
-        'CONTEXT_MISMATCH': ['rejected[0]', 'rejected[10]'],
-    }
-    for code, accepted in paths.items():
-        for path in accepted:
-            load(one_error(code, path))
-            page.wait_for_selector('#at')
-            assert page.text_content('#at') == path
-            page.click('#close')
-
-    bad_paths = {
-        'INVALID_TURN': ['prompt[0].content', 'chosen[1]', 'chosen[0].tool_calls',
-                         'raw-message', 'prompt[-1].role', 'rejected[1].role\n'],
-        'INVALID_MESSAGE': ['prompt', 'prompt.role', 'chosen[0].secret', 'chosen[0].content USER_TEXT',
-                            'chosen[03].content', 'rejected[2147483648].content'],
-        'CONTEXT_MISMATCH': ['prompt[0]', 'chosen[0]', 'rejected', 'rejected[1].role'],
-    }
-    for code, invalid_paths in bad_paths.items():
-        rejected(one_error(code))
-        for path in invalid_paths:
-            rejected(one_error(code, path))
-            assert 'USER_TEXT' not in page.inner_text('body')
-
-    # Truncation hides a suffix. It cannot move a finding before a visible
-    # eval issue, reuse a referenced row or turn an invalid train row into evidence.
-    for code in ['CROSS_SPLIT_PAIR', 'SHARED_PROMPT']:
-        prefix = one_error('INVALID_RECORD')
-        prefix['summary'].update(eval_rows=2, valid_rows=2, warnings=1, truncated=True)
-        prefix['counts'][code] = 1
-        rejected(prefix)  # the only train record is invalid
-        prefix['summary'].update(train_rows=2, eval_rows=1)
-        load(prefix)      # the other train record can supply evidence
-        page.wait_for_selector('#limited')
-        page.click('#close')
-        prefix['issues'][0]['split'] = 'eval'
-        rejected(prefix)  # no eval row remains
-
-    late = one_error('INVALID_RECORD')
-    late['summary'].update(train_rows=3, eval_rows=1, valid_rows=2, errors=2, truncated=True)
-    late['counts']['INVALID_RECORD'] = 2
-    late['issues'][0]['split'] = 'eval'
-    rejected(late)  # a hidden error cannot be in train after eval started
-
-    reserved = dict(schema_version=1,
-                    summary=dict(train_rows=4, eval_rows=0, errors=1, warnings=2, valid_rows=3, truncated=True),
-                    counts={'DUPLICATE_PAIR':2, 'INVALID_JSON':1},
-                    issues=[dict(code='DUPLICATE_PAIR',severity='warning',split='train',line=n,
-                                 related=dict(split='train',line=n-2)) for n in (3,4)])
-    rejected(reserved)  # two distinct reference rows and two warning rows already fill train
-    reserved['issues'][1]['related']['line'] = 1
-    load(reserved)      # two duplicates can share their original row
-    page.wait_for_selector('#limited')
-    page.click('#close')
+    # The comprehensive rule matrix runs on all backends in internal/report.
+    # Here check the browser boundary, including a failed import followed by
+    # a valid load, redaction and a real diagnostic with a nontrivial path.
+    for code, path in [('INVALID_MESSAGE', 'chosen[0].content USER_TEXT'),
+                       ('INVALID_TURN', 'prompt[0].content'),
+                       ('CONTEXT_MISMATCH', 'prompt[0]')]:
+        invalid = deepcopy(chat)
+        invalid['issues'][1].update(code=code, at=path)
+        del invalid['counts']['INVALID_MESSAGE']
+        invalid['counts'][code] = invalid['counts'].get(code, 0) + 1
+        rejected(invalid)
+        assert 'USER_TEXT' not in page.inner_text('body')
+    partial = dict(schema_version=1,
+                   summary=dict(train_rows=1, eval_rows=2, valid_rows=2,
+                                errors=1, warnings=1, truncated=True),
+                   counts={'INVALID_RECORD':1, 'CROSS_SPLIT_PAIR':1},
+                   issues=[dict(code='INVALID_RECORD', severity='error', split='train',
+                                line=1, related=None)])
+    rejected(partial)  # its only training record is invalid
 
     tools = deepcopy(chat)
     for field in ['tool_calls', 'function_call']:

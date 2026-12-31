@@ -5,6 +5,10 @@ let usage =
   #|pairlint check TRAIN [--eval EVAL] [--strict | --fail-on CODE ...] [--limit N]
   #|               [--json] [--out NEW_REPORT.json]
   #|
+  #|pairlint verify REPORT.json
+  #|Verify a saved v1 report without the original data (64 MiB maximum).
+  #|Exit 0 = consistent report, 1 = invalid report, 2 = usage or I/O error.
+  #|
   #|Reads UTF-8 JSONL text pairs or conversational preferences.
   #|Use prompt + chosen/rejected, or two transcripts sharing their history.
   #|Message paths use zero-based indices. File lines start at 1.
@@ -17,7 +21,7 @@ let usage =
   #|--json        print JSON to stdout instead of text
   #|--out FILE    create a new JSON report, never replace an existing file
   #|
-  #|Exit 0 = passed, 1 = findings, 2 = argument, encoding or I/O error.
+  #|check exits 0 = passed, 1 = findings, 2 = argument, encoding or I/O error.
   #|No uploads, no changes to the input files.
   #|
 
@@ -148,6 +152,11 @@ fn render(report : @audit.Report, failed : Bool) -> String {
   }
   if s.truncated {
     buf.write_string("Details limited. Counts include every nonblank record.\n")
+    let codes = report.counts.keys().to_array()
+    codes.sort_by(String::lexical_compare)
+    for code in codes {
+      buf.write_string("  \{code}  \{report.counts[code]}\n")
+    }
   }
   buf.to_string()
 }
@@ -159,14 +168,70 @@ async fn stop(message : String) -> Unit {
 }
 
 ///|
+/// Unlike check, verify answers only whether a saved report is consistent.
+/// A well-formed report describing bad training data is still a valid report.
+async fn verify_file(path : String) -> Unit {
+  let file = @fs.open(path, mode=ReadOnly) catch {
+    _ => {
+      stop("cannot access report")
+      return
+    }
+  }
+  defer file.close()
+  if file.kind() != Regular {
+    stop("expected a regular report file")
+    return
+  }
+  // Size and read refer to one handle. A concurrent append must not turn
+  // this into an unbounded read or allow verification of just a prefix.
+  let size = file.size() catch {
+    _ => {
+      stop("cannot determine report size")
+      return
+    }
+  }
+  if size > 67108864L {
+    stop("report exceeds 64 MiB")
+    return
+  }
+  let raw = try {
+    let bytes = file.read_exactly(size.to_int())
+    if file.peek() is Some(_) {
+      stop("report changed during verification")
+      return
+    }
+    @utf8.decode(bytes)
+  } catch {
+    _ => {
+      stop("cannot read report as UTF-8")
+      return
+    }
+  }
+  let problem = @report.verify(raw)
+  if problem == "" {
+    @stdio.stdout.text.write("PairLint  VALID  |  report schema 1\n")
+  } else {
+    @stdio.stderr.text.write("PairLint  INVALID  |  \{problem}\n")
+    @env.exit(1)
+  }
+}
+
+///|
 async fn main {
   let args = @env.args()[1:]
-  if args is ["--help"] || args is ["-h"] || args is ["check", "--help"] {
+  if args is ["--help"] ||
+    args is ["-h"] ||
+    args is ["check", "--help"] ||
+    args is ["verify", "--help"] {
     @stdio.stdout.text.write(usage)
     return
   }
   if args is ["--version"] {
     @stdio.stdout.text.write("pairlint 0.2.0\n")
+    return
+  }
+  if args is ["verify", path] && path != "-" && valid_input(path) {
+    verify_file(path)
     return
   }
   guard options(args) is Some(opt) else {

@@ -11,3 +11,11 @@ pub fn audit_text(train : String, eval : String) -> String {
   }
   check.report().as_json()
 }
+
+///|
+/// Pass the original text through the same validator as the CLI before
+/// JSON.parse can collapse duplicate keys or round numbers in the browser.
+#export_name("verify_report")
+pub fn verify_report(raw : String) -> String {
+  @report.verify(raw)
+}

@@ -1,4 +1,5 @@
 import {
+  "Guinelle/pairlint/internal/report",
   "Guinelle/pairlint",
 }
 
