@@ -1,0 +1,5 @@
+import {
+  "Guinelle/pairlint",
+}
+
+pkgtype(kind: "executable")

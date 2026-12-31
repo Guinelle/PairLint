@@ -1,5 +1,12 @@
 # 版本变化
 
+## GitHub 开发版 · 2026-12-31
+
+- 命令行新增 `pairlint verify REPORT.json`。网页导入复用同一份 MoonBit 校验逻辑，检查重复键、字段路径、关联行、计数和截断位置。`viewer.html` 仅用于预览，文件导入使用构建好的 `PairLint.html`。
+- `check` 只显示部分明细时，文本报告也列出各规则的全量计数。
+- 新增[可运行的库示例](examples/review/main.mbt)及四个后端的普通与发布构建测试。GitHub Actions 提供 Windows x64 程序、离线网页和源码。
+- Mooncakes 0.2.0 的核心 API 和数据检查规则保持不变。
+
 ## 0.2.0 · 2026-12-29
 
 - 核心包使用 Mooncakes 模块名 `Guinelle/pairlint`，默认导入名为 `@pairlint`。

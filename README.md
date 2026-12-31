@@ -1,14 +1,39 @@
-# PairLint 0.2.0
+# PairLint
 
-[English](README.en.md) · [版本变化](CHANGELOG.md) · [验证记录](docs/validation.md)
+[English](README.en.md) · [版本变化](CHANGELOG.md) · [验证记录](docs/validation.md) · [Mooncakes 核心库 0.2.0](https://mooncakes.io/docs/Guinelle/pairlint)
 
 [![PairLint checks](https://github.com/Guinelle/PairLint/actions/workflows/check.yml/badge.svg)](https://github.com/Guinelle/PairLint/actions/workflows/check.yml)
 
 PairLint 用 MoonBit 检查 DPO 训练数据。把 JSONL 交给命令行、离线网页或库，可以找出格式错误、重复样本、偏好反转和训练集与验证集的重叠，并回查两端行号。工具只读输入文件，检查过程不需要联网。
 
-## 先试一次
+## 从源码跑第一个示例
 
-解压 Windows x64 包，双击 **PairLint.html**，点击「多轮对话示例」。8 条合成样本会产生 **2 条错误和 3 条警告**。
+安装 [MoonBit](https://www.moonbitlang.com/download/)（`moonc` 1.0.0-rc3 或更高）。[下载源码](https://github.com/Guinelle/PairLint/archive/refs/heads/main.zip)并解压，在包含 `moon.mod` 的目录运行下面的命令。无需训练数据或 Python。
+
+~~~sh
+moon run examples/review --target native
+~~~
+
+~~~text
+REVERSED_PAIR  eval:7  <->  train:18
+errors=0 warnings=1
+Review before training
+~~~
+
+[示例代码](examples/review/main.mbt)把训练集中的巴黎对话与两条验证对话比对。验证集第 6 行问布鲁塞尔，末轮问题相同也不报警。第 7 行改用完整对话格式，反转了训练集第 18 行的偏好。示例展示如何提醒复核，程序正常退出。安装 Node.js 后也可将 `native` 换成 `js`。
+
+检查真实文件时，第一条命令扫描 3 条正常记录，第二条命令验证已有报告的结构，两者都应返回 0。
+
+~~~sh
+moon run cmd/pairlint --target native -- check examples/clean.jsonl --strict
+moon run cmd/pairlint --target native -- verify examples/chat-report.json
+~~~
+
+## 使用离线网页和 Windows 命令行
+
+打开 [GitHub Actions 主分支](https://github.com/Guinelle/PairLint/actions/workflows/check.yml?query=branch%3Amain)，选择最近一次成功的 push，在页面底部的 Artifacts 下载 `PairLint-windows-x64`。下载需要登录 GitHub，构建包保留 30 天。也可以按下文从源码构建。
+
+解压后，双击 **PairLint.html**，点击「多轮对话示例」。8 条合成样本会产生 **2 条错误和 3 条警告**。
 
 - 训练集第 1、2 行都问「这座城市在哪个国家？」。前文分别提到巴黎和布鲁塞尔，答案顺序相反也不会报警。
 - 第 3 行用另一种格式重复了巴黎的对话，但把两个答案的优劣标反。选中 `REVERSED_PAIR` 可以回查第 1 行。
@@ -16,7 +41,7 @@ PairLint 用 MoonBit 检查 DPO 训练数据。把 JSONL 交给命令行、离�
 
 另一个「纯文本示例」有 11 条数据，产生 4 条错误和 4 条警告。[逐行解读](examples/README.md)列出了两组示例的预期结果。
 
-用自己的数据时，选择训练集，可选验证集，运行检查后可下载 JSON 报告。网页两份文件合计上限为 20 MiB。更大的文件用命令行。网页用本地浏览器处理文件，加载数据可能短暂占用界面线程。仓库内的 `viewer.html` 是报告查看器模板，完整网页由构建脚本生成。
+用自己的数据时，选择训练集，可选验证集，运行检查后可下载 JSON 报告。网页两份文件合计上限为 20 MiB。更大的文件用命令行。网页用本地浏览器处理文件，加载数据可能短暂占用界面线程。仓库内的 `viewer.html` 仅供预览内置报告。检查或导入文件请使用构建后的 `PairLint.html`。
 
 ### 命令行
 
@@ -35,7 +60,7 @@ $LASTEXITCODE
 | `--eval FILE` | 在训练集之后检查验证集 |
 | `--strict` | 发现警告也返回 1 |
 | `--fail-on CODE` | 仅对指定的警告返回 1，可重复使用，不与 `--strict` 混用。错误始终返回 1 |
-| `--limit N` | 最多保留前 N 条明细，默认 1000。0 仅保留汇总。统计与退出码不受影响 |
+| `--limit N` | 最多保留前 N 条明细，默认 1000。0 仅保留汇总。明细被截断时，文本模式也列出每条命中规则的总数 |
 | `--json` | 标准输出使用 JSON，方便自动化 |
 | `--out FILE` | 另外新建一份 JSON 报告 |
 
@@ -48,6 +73,10 @@ $LASTEXITCODE
 ~~~
 
 还可选择 `DUPLICATE_PAIR` 和 `SHARED_PROMPT`。策略按全量计数判断，即使 `--limit 0` 也生效，不改变报告内容。上游程序可以通过[标准输入](docs/pipes.md)提供 JSONL，已有结构化数据的 MoonBit 调用方可直接[传入偏好对](docs/typed-input.md)。
+
+### 复核别人发来的报告
+
+在没有原始数据的机器上运行 `pairlint verify report.json`，或在离线网页选择「导入已有报告」。两者都用 [MoonBit 报告校验器](internal/report/verify.mbt)读取不超过 64 MiB 的 UTF-8 报告。`verify` 返回 0 表示报告结构和计数通过检查，1 表示内容不一致，2 表示用法、文件大小、读写或编码有问题。即使 `check` 发现数据错误，它生成的正常报告仍应通过 `verify`。报告本身无法证明原始数据的真实性。
 
 ## 数据约定
 
@@ -67,7 +96,7 @@ $LASTEXITCODE
 
 ## 从源码构建
 
-通过 [MoonBit 官方下载页](https://www.moonbitlang.com/download/)获取工具链。已验证 Windows x64、moon 0.1.20261218、moonc 1.0.0-rc3、Python 3.12 和 Node.js。MoonBit 代码依赖标准库，命令行使用其中的实验性异步文件 API。Python 用于生成网页与独立验证，Node.js 用于 JS 测试。已构建的离线网页和原生程序无需安装开发工具。
+[数据检查](audit.mbt)、[对话解析](chat.mbt)、[报告校验](internal/report/)、[原生命令行](cmd/pairlint/)和[浏览器接口](browser/)均用 MoonBit 实现。已验证 Windows x64、moon 0.1.20261218、moonc 1.0.0-rc3、Python 3.12 和 Node.js。MoonBit 代码依赖标准库，命令行使用其中的实验性异步文件 API。Python 用于生成网页与独立验证，Node.js 用于 JS 测试。已构建的离线网页和原生程序无需安装开发工具。
 
 ~~~powershell
 moon build --target native --release
@@ -80,7 +109,7 @@ python tools/build_web.py
 
 ### 在 MoonBit 中使用核心库
 
-在已有的 MoonBit 项目根目录运行 `moon add Guinelle/pairlint`。下面的示例仅在测试中调用这个库，因此在调用方的 `moon.pkg` 中加入测试依赖。要在业务代码中使用，请将 `"Guinelle/pairlint"` 加入常规 `import` 块。
+在已有的 MoonBit 项目根目录运行 `moon add Guinelle/pairlint@0.2.0`。Mooncakes 的 0.2.0 提供下列公共 API。新增的 `verify` 子命令和网页导入改进随 GitHub 源码及构建包提供。下面的示例仅在测试中调用这个库，因此在调用方的 `moon.pkg` 中加入测试依赖。要在业务代码中使用，请将 `"Guinelle/pairlint"` 加入常规 `import` 块。
 
 ~~~moonbit
 import {

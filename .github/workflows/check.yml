@@ -60,13 +60,39 @@ jobs:
           cd "$MOON_HOME/lib/core"
           moon bundle --warn-list -a --target native
           moon bundle --warn-list -a --target js
+      - name: Require moonc 1.0.0-rc3 or newer
+        run: |
+          $versions = moon version --all
+          $versions
+          $compiler = $versions | Where-Object { $_ -match '^moonc\s+' } | Select-Object -First 1
+          if ($compiler -notmatch '^moonc\s+v?(\d+\.\d+\.\d+)(-[^\s+]+)?(?:\+|\s|$)') {
+            throw 'Cannot identify moonc version'
+          }
+          $core = [version]$Matches[1]
+          $pre = $Matches[2]
+          if ($core -lt [version]'1.0.0' -or
+              ($core -eq [version]'1.0.0' -and $pre -and
+              ($pre -notmatch '^-rc\.?(\d+)$' -or [int]$Matches[1] -lt 3))) {
+            throw 'PairLint requires moonc 1.0.0-rc3 or newer'
+          }
       - run: moon fmt --check
       - run: moon check --target native --deny-warn
       - run: moon check --target js --deny-warn
-      - run: moon test --target native
-      - run: moon test --target js
+      - run: moon test --target all
+      - run: moon test --target all --release
       - run: moon build --target native --release
       - run: moon build --target js --release
+      - name: Verify the documented library example and saved chat report
+        run: |
+          $expected = @('REVERSED_PAIR  eval:7  <->  train:18', 'errors=0 warnings=1', 'Review before training')
+          foreach ($target in 'native','js') {
+            $actual = moon run examples/review --target $target --release
+            if ($LASTEXITCODE -ne 0 -or ($actual -join '|') -cne ($expected -join '|')) {
+              throw "Unexpected $target review output: $actual"
+            }
+            $actual
+          }
+          moon run cmd/pairlint --target native --release -- verify examples/chat-report.json
       - run: python tools/build_web.py
       # MoonBit's native output is named pairlint.exe even on Linux.
       - run: python tools/oracle_test.py _build/native/release/build/cmd/pairlint/pairlint.exe
@@ -80,3 +106,24 @@ jobs:
           python -m pip install --disable-pip-version-check playwright==1.66.1
           python tools/ui_test.py --browser "$(command -v google-chrome)"
       - run: moon package --list
+      - name: Package the checked Windows CLI, offline app and source
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'PairLint'
+          $zip = Join-Path $env:RUNNER_TEMP 'pairlint-source.zip'
+          git archive --format=zip --output=$zip HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          Copy-Item -LiteralPath '_build/PairLint.html','_build/native/release/build/cmd/pairlint/pairlint.exe' -Destination $dir
+          Push-Location $dir
+          ./pairlint.exe check examples/clean.jsonl --strict
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./pairlint.exe verify examples/chat-report.json
+          Pop-Location
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        with:
+          name: PairLint-windows-x64
+          path: ${{ runner.temp }}/PairLint/
+          if-no-files-found: error
+          retention-days: 30
